@@ -31,6 +31,9 @@ export default function App() {
   const [guestMode, setGuestMode] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const toggleSidebar = useCallback(() => setSidebarOpen((open) => !open), []);
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const notesDirty = useRef(false);
   const onNotesDirtyChange = useCallback((dirty: boolean) => { notesDirty.current = dirty; }, []);
@@ -413,7 +416,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <div className="planner-shell">
+      <div className={`planner-shell${sidebarOpen ? "" : " planner-shell--sidebar-hidden"}`}>
         <PlanSidebar
           plans={plans}
           activePlanId={selectedPlanId}
@@ -427,6 +430,9 @@ export default function App() {
           }}
           onDeletePlan={(plan) => { void handleDeletePlan(plan.id); }}
           onSignOut={handleSignOut}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={toggleSidebar}
+          onCloseSidebar={closeSidebar}
         />
         <div className="planner-page">
       <header className="topbar">
