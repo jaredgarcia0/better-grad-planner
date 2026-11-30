@@ -14,6 +14,10 @@ export const listCourses = asyncHandler(async (req, res) => {
   const search = queryValue(req, "q");
   const universityId = queryValue(req, "universityId");
   const departmentId = queryValue(req, "departmentId");
+  const credits =
+    req.query.credits === undefined
+      ? undefined
+      : Number(req.query.credits);
   await listResource(
     req,
     res,
@@ -21,6 +25,7 @@ export const listCourses = asyncHandler(async (req, res) => {
     {
       ...(universityId ? { universityId } : {}),
       ...(departmentId ? { departmentId } : {}),
+      ...(credits !== undefined ? { credits } : {}),
       ...(req.query.level ? { level: req.query.level } : {}),
       ...(req.query.active !== undefined ? { active: req.query.active } : {}),
       ...(search

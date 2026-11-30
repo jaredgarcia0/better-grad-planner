@@ -8,6 +8,7 @@ import {
   User,
 } from "./api/client";
 import { CourseSearch } from "./components/CourseSearch";
+import { GraduationCapIcon } from "./components/GraduationCapIcon";
 import { CourseDetailsModal } from "./components/CourseDetailsModal";
 import {
   GraduationPlan,
@@ -431,7 +432,7 @@ export default function App() {
         <div className="planner-page">
       <header className="topbar">
         <a className="brand" href="/" aria-label="Better Grad Planner home">
-          <span className="brand-mark">B</span>
+          <span className="brand-mark"><GraduationCapIcon /></span>
           <span>Better Grad Planner</span>
         </a>
         {activePlan && !setupOpen && (

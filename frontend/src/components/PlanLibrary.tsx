@@ -6,6 +6,7 @@ import {
   listPlanTerms,
 } from "../plannerTerms";
 import { PlannedCourse } from "./PlanBoard";
+import { GraduationCapIcon } from "./GraduationCapIcon";
 import { normalizeDashboardLayout, type DashboardLayout } from "../dashboardLayout";
 
 export type GraduationPlan = {
@@ -129,7 +130,7 @@ export function PlanLibrary({
               <article className="graduation-plan-card" key={plan.id}>
                 <div className="plan-card-topline">
                   <span className="plan-card-icon" aria-hidden="true">
-                    B
+                    <GraduationCapIcon />
                   </span>
                   <div className="plan-card-actions">
                     <button

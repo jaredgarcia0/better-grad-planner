@@ -2,6 +2,7 @@ import { useState, type MouseEvent } from "react";
 import type { User } from "../api/client";
 import { useTheme } from "../theme";
 import type { GraduationPlan } from "./PlanLibrary";
+import { GraduationCapIcon } from "./GraduationCapIcon";
 
 type PlanSidebarProps = {
   plans: GraduationPlan[];
@@ -69,7 +70,7 @@ export function PlanSidebar({
           aria-label="Better Grad Planner plans"
         >
           <span className="plan-sidebar__brand-mark" aria-hidden="true">
-            B
+            <GraduationCapIcon />
           </span>
           <span>Better Grad Planner</span>
         </a>

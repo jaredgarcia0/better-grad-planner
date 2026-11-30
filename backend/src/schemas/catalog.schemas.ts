@@ -142,6 +142,7 @@ export const listCoursesSchema = paginatedQuerySchema.extend({
   q: queryStringSchema,
   universityId: uuidSchema.optional(),
   departmentId: uuidSchema.optional(),
+  credits: optionalCreditsSchema,
   level: courseLevelSchema.optional(),
   active: booleanSchema.optional(),
 });

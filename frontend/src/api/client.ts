@@ -17,6 +17,12 @@ export type Course = {
   description?: string | null;
   department?: { name?: string; code?: string } | null;
 };
+export type Department = {
+  id: string;
+  universityId: string;
+  code: string;
+  name: string;
+};
 
 export type University = {
   id: string;
@@ -171,10 +177,20 @@ export function logout() {
   return apiRequest<void>("/api/auth/logout", { method: "POST" });
 }
 
-export function listCourses(query = "") {
-  const params = new URLSearchParams({ pageSize: "8" });
+export function listCourses(
+  query = "",
+  page = 1,
+  filters: { departmentId?: string; credits?: number } = {},
+) {
+  const params = new URLSearchParams({ page: String(page), pageSize: "8" });
   if (query.trim()) params.set("q", query.trim());
+  if (filters.departmentId) params.set("departmentId", filters.departmentId);
+  if (filters.credits !== undefined) params.set("credits", String(filters.credits));
   return apiRequest<ApiList<Course>>(`/api/courses?${params}`);
+}
+
+export function listDepartments() {
+  return apiRequest<ApiList<Department>>("/api/departments?pageSize=100");
 }
 
 export function listUniversities() {

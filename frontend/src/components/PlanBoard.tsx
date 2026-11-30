@@ -240,6 +240,10 @@ export function PlanBoard({
                               <div className="planned-course-info">
                                 <strong>{course.code}</strong>
                                 <span>{course.title}</span>
+                                <small className="planned-course-meta">
+                                  {course.department?.name || course.department?.code || "Department not listed"}{" "}
+                                  · {course.credits} {course.credits === 1 ? "credit" : "credits"}
+                                </small>
                               </div>
                               {hasIssue ? (
                                 <button

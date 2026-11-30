@@ -443,6 +443,12 @@ a {
   border-radius: 9px;
   background: #d8f0e7;
   color: #123f4b;
+  font-size: 17px;
+  line-height: 1;
+}
+.plan-sidebar__brand-mark svg,
+.brand-mark svg {
+  display: block;
 }
 .plan-sidebar__nav {
   display: block;
@@ -934,7 +940,8 @@ a {
   height: 31px;
   border-radius: 9px;
   font-family: Fraunces, serif;
-  font-size: 20px;
+  font-size: 17px;
+  line-height: 1;
 }
 nav {
   display: flex;
@@ -1294,6 +1301,57 @@ button {
   margin: 4px 0 0;
   font-size: 14px;
 }
+.course-meta {
+  display: block;
+  margin-top: 5px;
+  color: var(--fg-829ab1);
+  font-size: 11px;
+}
+.course-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  margin-bottom: 18px;
+}
+.course-filters label {
+  display: grid;
+  gap: 5px;
+}
+.course-filters label > span {
+  color: var(--fg-627d98);
+  font-size: 11px;
+  font-weight: 700;
+}
+.course-filters select {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 9px;
+  border: 1px solid var(--bd-d7e4ea);
+  border-radius: 7px;
+  background: var(--bg-f8fbfc);
+  color: var(--fg-243b53);
+  font: inherit;
+  font-size: 12px;
+}
+.load-more-button {
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--bd-d7e4ea);
+  border-radius: 8px;
+  background: var(--bg-f8fbfc);
+  color: var(--fg-167d9a);
+  font-size: 12px;
+  font-weight: 700;
+}
+.load-more-button:hover:not(:disabled) {
+  background: var(--bg-edf7f7);
+}
+.load-more-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
 .credit-pill {
   color: var(--fg-627d98);
   background: var(--bg-f1f5f7);
@@ -1483,6 +1541,14 @@ footer {
 }
 .planned-course span {
   font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 145px;
+}
+.planned-course-meta {
+  color: var(--fg-829ab1);
+  font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2163,6 +2229,9 @@ footer {
   border: 1px solid var(--bd-bddfe1);
   background: var(--bg-ffffff);
   color: var(--fg-176078);
+}
+.guest-button + .guest-button {
+  margin-top: 8px;
 }
 .auth-legal {
   color: var(--fg-9aafbf);

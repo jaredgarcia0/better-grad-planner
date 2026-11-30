@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { login, register, User, verifyEmail } from "../api/client";
+import { GraduationCapIcon } from "./GraduationCapIcon";
 
 type SignInProps = {
   onAuthenticated: (user: User) => void;
@@ -63,7 +64,7 @@ export function SignIn({ onAuthenticated, onContinueAsGuest }: SignInProps) {
     <div className="auth-shell">
       <header className="auth-topbar">
         <a className="brand" href="/" aria-label="Better Grad Planner home">
-          <span className="brand-mark">B</span>
+          <span className="brand-mark"><GraduationCapIcon /></span>
           <span>Better Grad Planner</span>
         </a>
         <span className="auth-help">Secure student planning</span>
