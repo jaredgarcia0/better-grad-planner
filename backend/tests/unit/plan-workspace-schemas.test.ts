@@ -87,4 +87,20 @@ describe("workspace snapshot validation", () => {
     }));
     expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), name: "x".repeat(80), courses }).success).toBe(true);
   });
+
+  it("validates slot selection, stable keys, and planned-course references", () => {
+    const selectedSlot = {
+      requirementId: testIds.requirement,
+      sequence: 0,
+      selectedCourseId: testIds.course,
+      status: "SELECTED" as const,
+      source: "AUTO_FILL" as const,
+      termKey: "fall-2026",
+    };
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [selectedSlot] }).success).toBe(true);
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [{ ...selectedSlot, selectedCourseId: null }] }).success).toBe(false);
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [{ ...selectedSlot, status: "OPEN" }] }).success).toBe(false);
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [{ ...selectedSlot, selectedCourseId: testIds.secondCourse }] }).success).toBe(false);
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [selectedSlot, selectedSlot] }).success).toBe(false);
+  });
 });

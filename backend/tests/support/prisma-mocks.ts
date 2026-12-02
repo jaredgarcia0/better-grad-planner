@@ -47,6 +47,8 @@ export const prismaMocks = {
   passwordResetCode: createModel(),
   degreePlan: createModel(),
   plannedCourse: createModel(),
+  planRequirementSlot: createModel(),
+  planRequirementSlotCourse: createModel(),
   completedCourse: createModel(),
   transferCourse: createModel(),
 };

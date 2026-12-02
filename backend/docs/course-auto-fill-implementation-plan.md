@@ -351,7 +351,7 @@ Verify a real catalog combination with required courses and multiple elective gr
 ## Suggested delivery sequence
 
 1. Product semantics confirmed: nested `ANY` groups use their own effective `minCourses`, existing courses can satisfy choices, users can dismiss slots, and cross-crediting is allowed. Credit-only behavior remains the only product edge case requiring separate confirmation.
-2. **First implementation slice — slot persistence groundwork:** add the Prisma slot model/enums and migration, add the cross-credit association structure, extend workspace/API types, persist and load slots transactionally, and add migration/workspace tests while preserving existing plans and courses.
+2. **First implementation slice — slot persistence groundwork (implemented):** Prisma slot model/enums and migration, cross-credit associations, workspace/API types, transactional slot persistence, and migration/workspace tests are in place while preserving existing plans and courses. The migration still needs to be deployed to each target database.
 3. Implement and unit-test the pure resolver against fixture requirement trees.
 4. Add backend preview/apply service and routes, including transaction and ownership checks.
 5. Extend workspace/client types and the frontend workspace queue.

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requiredStringSchema, uuidSchema } from "../utils/parse.js";
+import { integerSchema, requiredStringSchema, uuidSchema } from "../utils/parse.js";
 
 export const dashboardColumnCounts = {
   full: 1,
@@ -60,6 +60,17 @@ export const dashboardLayoutSchema = z.strictObject({
 export const requirementLayoutSchema = z.array(z.enum(["major", "general", "electives"])).max(3);
 export const termKeySchema = z.string().regex(/^(?:|(fall|winter|spring)-\d{4})$/)
   .refine((value) => value === value.trim(), "Terms must not contain surrounding whitespace.");
+const requirementSlotStatusSchema = z.enum(["OPEN", "SELECTED", "DISMISSED"]);
+const requirementSlotSourceSchema = z.enum(["AUTO_FILL", "MANUAL"]);
+const requirementSlotSchema = z.strictObject({
+  requirementId: uuidSchema,
+  sequence: integerSchema.min(0),
+  selectedCourseId: uuidSchema.nullable(),
+  status: requirementSlotStatusSchema,
+  source: requirementSlotSourceSchema,
+  termKey: termKeySchema,
+  notes: z.string().nullable().optional(),
+});
 
 // Calendar order within each year, independent of lexical season ordering.
 function termOrder(term: string) {
@@ -80,6 +91,8 @@ export const planWorkspaceSchema = z.strictObject({
   dashboardLayout: dashboardLayoutSchema.nullable(),
   requirementLayout: requirementLayoutSchema.optional(),
   courses: z.array(z.strictObject({ courseId: uuidSchema, termKey: termKeySchema })).max(500),
+  // Optional preserves auto-fill slots for older clients that only understand courses.
+  requirementSlots: z.array(requirementSlotSchema).max(500).optional(),
 }).superRefine((value, context) => {
   const programIds = value.programs.map((program) => program.programId.toLowerCase());
   if (new Set(programIds).size !== programIds.length) {
@@ -96,6 +109,32 @@ export const planWorkspaceSchema = z.strictObject({
   if (new Set(courseIds).size !== courseIds.length) {
     context.addIssue({ code: "custom", path: ["courses"], message: "Courses must not be duplicated." });
   }
+  if (!value.requirementSlots) return;
+
+  const slotKeys = value.requirementSlots.map((slot) =>
+    `${slot.requirementId.toLowerCase()}:${slot.sequence}`,
+  );
+  if (new Set(slotKeys).size !== slotKeys.length) {
+    context.addIssue({ code: "custom", path: ["requirementSlots"], message: "Requirement slots must not be duplicated." });
+  }
+  const plannedCourseIds = new Set(courseIds);
+  value.requirementSlots.forEach((slot, index) => {
+    const hasSelection = slot.selectedCourseId !== null;
+    if ((slot.status === "SELECTED") !== hasSelection) {
+      context.addIssue({
+        code: "custom",
+        path: ["requirementSlots", index],
+        message: "SELECTED slots require a course; OPEN and DISMISSED slots must not have one.",
+      });
+    }
+    if (slot.selectedCourseId && !plannedCourseIds.has(slot.selectedCourseId.toLowerCase())) {
+      context.addIssue({
+        code: "custom",
+        path: ["requirementSlots", index, "selectedCourseId"],
+        message: "A selected slot course must be in the plan.",
+      });
+    }
+  });
 });
 
 export type PlanWorkspace = z.infer<typeof planWorkspaceSchema>;

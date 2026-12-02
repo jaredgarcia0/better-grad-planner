@@ -2,7 +2,7 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMocks, resetPrismaMocks } from "../support/prisma-mocks.js";
 import { testIds } from "../support/test-ids.js";
-import { programFixture, courseFixture, termFixture } from "../support/fixtures.js";
+import { programFixture, courseFixture, requirementFixture, termFixture } from "../support/fixtures.js";
 
 vi.mock("../../src/lib/prisma.js", () => ({ prisma: prismaMocks }));
 
@@ -107,6 +107,37 @@ describe("authenticated workspace snapshots", () => {
       where: { planId_courseId: { planId, courseId: testIds.course } }, data: { sequence: 0, termKey: "fall-2026" },
     });
     expect(prismaMocks.plannedCourse.createMany).not.toHaveBeenCalled();
+  });
+
+  it("persists selected cross-credit slots in the same workspace transaction", async () => {
+    const requirementSlots = [0, 1].map((sequence) => ({
+      requirementId: testIds.requirement,
+      sequence,
+      selectedCourseId: testIds.course,
+      status: "SELECTED",
+      source: "AUTO_FILL",
+      termKey: "fall-2026",
+    }));
+    prismaMocks.requirementGroup.findMany.mockResolvedValue([requirementFixture()]);
+    prismaMocks.planRequirementSlot.findMany.mockResolvedValue([]);
+    prismaMocks.planRequirementSlot.create
+      .mockResolvedValueOnce({ id: "slot-0" })
+      .mockResolvedValueOnce({ id: "slot-1" });
+
+    expect((await save({ ...snapshot(), requirementSlots })).status).toBe(200);
+    expect(prismaMocks.requirementGroup.findMany).toHaveBeenCalledWith({
+      where: { id: { in: [testIds.requirement] } },
+      select: { id: true, programId: true },
+    });
+    expect(prismaMocks.planRequirementSlot.create).toHaveBeenNthCalledWith(1, {
+      data: expect.objectContaining({ planId, requirementId: testIds.requirement, sequence: 0 }),
+    });
+    expect(prismaMocks.planRequirementSlotCourse.createMany).toHaveBeenCalledWith({
+      data: [
+        { slotId: "slot-0", courseId: testIds.course },
+        { slotId: "slot-1", courseId: testIds.course },
+      ],
+    });
   });
 
   it.each(["spring-2027", ""])("clears stale legacy termId when the semester changes to %j", async (termKey) => {

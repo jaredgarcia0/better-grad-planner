@@ -58,6 +58,21 @@ export type RequirementNode = RequirementGroup & {
   courses: RequirementCourseLink[];
   children: RequirementNode[];
 };
+export type RequirementSlotStatus = "OPEN" | "SELECTED" | "DISMISSED";
+export type RequirementSlotSource = "AUTO_FILL" | "MANUAL";
+export type PlanRequirementSlot = {
+  id: string;
+  requirementId: string;
+  sequence: number;
+  selectedCourseId: string | null;
+  status: RequirementSlotStatus;
+  source: RequirementSlotSource;
+  termKey: string | null;
+  notes: string | null;
+  requirement: RequirementGroup;
+  selectedCourse: Course | null;
+  courseLinks: { courseId: string; course: Course }[];
+};
 export type CoursePrerequisite = {
   id: string;
   courseId: string;
@@ -92,6 +107,7 @@ export type DegreePlan = {
     termKey: string | null;
     term?: { name?: string; startDate?: string } | null;
   }[];
+  requirementSlots?: PlanRequirementSlot[];
   status: "DRAFT" | "ARCHIVED" | "DECLARED";
   isDefault: boolean;
   createdAt: string;
@@ -247,6 +263,15 @@ export type PlanWorkspaceInput = {
   requirementLayout?: RequirementSectionId[];
   dashboardLayout: DashboardLayout;
   courses: { courseId: string; termKey: string }[];
+  requirementSlots?: {
+    requirementId: string;
+    sequence: number;
+    selectedCourseId: string | null;
+    status: RequirementSlotStatus;
+    source: RequirementSlotSource;
+    termKey: string;
+    notes?: string | null;
+  }[];
 };
 
 export function saveDegreePlanWorkspace(planId: string, input: PlanWorkspaceInput) {
