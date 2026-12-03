@@ -628,9 +628,8 @@ export default function App() {
       {activePlan && <AutoFillModal open={autoFillOpen} onClose={() => setAutoFillOpen(false)}
         programs={activePrograms} autoFill={autoFill} slots={activePlan.requirementSlots ?? []}
         onSelect={selectRequirementSlotCourse}
-        onClear={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, selectedCourse: null, courseLinks: [], status: "OPEN" })}
         onDismiss={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, selectedCourse: null, courseLinks: [], status: "DISMISSED" })}
-        onReopen={(slot) => updateRequirementSlot(slot, { status: "OPEN" })} />}
+        />}
 
       {courseToPlace && (
         <div className="placement-overlay" role="presentation">
