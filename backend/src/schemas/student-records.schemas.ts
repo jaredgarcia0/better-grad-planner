@@ -45,6 +45,8 @@ const updateSchema = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
   );
 
 export const idParamsSchema = z.object({ id: uuidSchema });
+export const autoFillParamsSchema = z.object({ id: uuidSchema });
+export const autoFillRequestSchema = z.strictObject({});
 export const planIdParamsSchema = z.object({ planId: uuidSchema });
 export const planCourseParamsSchema = z.object({
   planId: uuidSchema,

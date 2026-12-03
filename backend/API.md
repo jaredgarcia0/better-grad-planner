@@ -79,6 +79,8 @@ POST   /api/plans
 GET    /api/plans/:id
 PATCH  /api/plans/:id
 PUT    /api/plans/:id/workspace
+POST   /api/plans/:id/auto-fill/preview
+POST   /api/plans/:id/auto-fill
 DELETE /api/plans/:id
 
 GET    /api/plans/:planId/courses
@@ -107,6 +109,20 @@ slug `termKey` (e.g. `fall-2026` or `""` for unassigned), `sequence`, and option
 `notes`. Completed courses accept `courseId`, optional `termId`, `grade`,
 `creditsEarned`, and `completedOn`; transfer courses replace `termId` with an
 optional `transferSource`.
+
+### Course auto-fill
+
+`POST /api/plans/:id/auto-fill/preview` accepts an empty JSON object and returns
+a read-only proposal for the plan's current major, minor, certificate, and
+catalog-selected general-education program. The proposal separates missing
+unambiguous courses, new choice slots, already-satisfied courses, and catalog
+warnings. `POST /api/plans/:id/auto-fill` recomputes that same proposal inside a
+serializable transaction, inserts only missing courses and slots, and returns
+the refreshed workspace plus the proposal. Both endpoints require ownership of
+the plan and return `404` for another user's plan.
+
+The current API slice leaves generated work with an empty `termKey`; prerequisite
+and capacity-aware semester scheduling is a later auto-fill slice.
 
 ### Dashboard layouts
 

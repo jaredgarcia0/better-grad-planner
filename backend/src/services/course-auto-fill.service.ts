@@ -12,7 +12,10 @@ export type CatalogDegreeType =
   | "MASTER"
   | "DOCTORATE"
   | "CERTIFICATE"
-  | "MINOR";
+  | "MINOR"
+  | "CLUSTER"
+  | "GENERAL_EDUCATION"
+  | "OTHER";
 
 export type CatalogCourse = {
   id: string;

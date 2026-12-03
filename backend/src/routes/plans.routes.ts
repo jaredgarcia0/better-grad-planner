@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   createDegreePlan,
+  applyAutoFill,
   createPlannedCourse,
   deleteDegreePlan,
   deletePlannedCourse,
@@ -9,6 +10,7 @@ import {
   listDegreePlans,
   listPlannedCourses,
   putPlanWorkspace,
+  previewAutoFill,
   updateDegreePlan,
   updatePlannedCourse,
 } from "../controllers/student-records.controller.js";
@@ -17,6 +19,8 @@ import { planWorkspaceSchema } from "../schemas/plan-workspace.schemas.js";
 import { validate } from "../middleware/validate.js";
 import {
   createDegreePlanSchema,
+  autoFillParamsSchema,
+  autoFillRequestSchema,
   createPlannedCourseSchema,
   idParamsSchema,
   listDegreePlansSchema,
@@ -38,6 +42,8 @@ plansRouter.put(
   validate({ params: idParamsSchema, body: planWorkspaceSchema }),
   putPlanWorkspace,
 );
+plansRouter.post("/:id/auto-fill/preview", validate({ params: autoFillParamsSchema, body: autoFillRequestSchema }), previewAutoFill);
+plansRouter.post("/:id/auto-fill", validate({ params: autoFillParamsSchema, body: autoFillRequestSchema }), applyAutoFill);
 plansRouter.get(
   "/:planId/courses",
   validate({ params: planIdParamsSchema, query: listPlannedCoursesSchema }),

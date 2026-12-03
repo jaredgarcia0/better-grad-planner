@@ -1,0 +1,185 @@
+import { Prisma } from "../../generated/prisma/client.js";
+import { prisma } from "../lib/prisma.js";
+import { HttpError } from "../utils/httpError.js";
+import {
+  resolveCourseAutoFill,
+  type AutoFillProgram,
+  type AutoFillProposal,
+  type RequirementNode,
+} from "./course-auto-fill.service.js";
+import { planInclude, workspaceResponse } from "./plan-workspace.service.js";
+
+type DatabaseClient = Prisma.TransactionClient | typeof prisma;
+type PlanProgramSelection = { programId: string; role: "MAJOR" | "MINOR" | "CERTIFICATE" };
+
+function planPrograms(plan: { programId: string; programs: Prisma.JsonValue | null }): PlanProgramSelection[] {
+  // Plans created before workspace snapshots only have programId. Keep those
+  // plans usable rather than requiring a migration before previewing.
+  if (plan.programs === null) return [{ programId: plan.programId, role: "MAJOR" }];
+  if (!Array.isArray(plan.programs)) throw new HttpError(400, "The plan has invalid program selections.");
+  const selections = plan.programs.map((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)
+      || typeof value.programId !== "string"
+      || (value.role !== "MAJOR" && value.role !== "MINOR" && value.role !== "CERTIFICATE")) {
+      throw new HttpError(400, "The plan has invalid program selections.");
+    }
+    return { programId: value.programId, role: value.role as PlanProgramSelection["role"] };
+  });
+  if (!selections.length) throw new HttpError(400, "The plan has invalid program selections.");
+  return selections;
+}
+
+type CatalogRequirementGroup = {
+  id: string;
+  programId: string;
+  parentId: string | null;
+  name: string;
+  description: string | null;
+  operator: "ALL" | "ANY";
+  minCourses: number | null;
+  maxCourses: number | null;
+  minCredits: number | null;
+  maxCredits: number | null;
+  courses: { minGrade: string | null; creditsOverride: number | null; course: { id: string; code: string; title: string; credits: number; active: boolean } }[];
+};
+
+function requirementTrees(groups: CatalogRequirementGroup[]) {
+  type Node = RequirementNode;
+  const nodes = new Map<string, Node>();
+  const rootsByProgram = new Map<string, Node[]>();
+  for (const group of groups) {
+    nodes.set(group.id, {
+      id: group.id,
+      programId: group.programId,
+      name: group.name,
+      description: group.description,
+      operator: group.operator,
+      minCourses: group.minCourses,
+      maxCourses: group.maxCourses,
+      minCredits: group.minCredits,
+      maxCredits: group.maxCredits,
+      courses: group.courses.map((link) => ({
+        course: link.course,
+        minGrade: link.minGrade,
+        creditsOverride: link.creditsOverride,
+      })),
+      children: [],
+    });
+  }
+  for (const group of groups) {
+    const node = nodes.get(group.id)!;
+    const parent = group.parentId ? nodes.get(group.parentId) : undefined;
+    if (parent) parent.children.push(node);
+    else {
+      const roots = rootsByProgram.get(group.programId) ?? [];
+      roots.push(node);
+      rootsByProgram.set(group.programId, roots);
+    }
+  }
+  return rootsByProgram;
+}
+
+async function loadProposal(db: DatabaseClient, planId: string, userId: string) {
+  const plan = await db.degreePlan.findFirst({
+    where: { id: planId, userId },
+    select: {
+      id: true,
+      programId: true,
+      programs: true,
+      courses: { select: { courseId: true, sequence: true } },
+      requirementSlots: { select: { requirementId: true, sequence: true, status: true, selectedCourseId: true } },
+    },
+  });
+  if (!plan) throw new HttpError(404, "The requested record was not found.");
+
+  const selections = planPrograms(plan);
+  const catalogPrograms = await db.degreeProgram.findMany({
+    where: { id: { in: selections.map((selection) => selection.programId) } },
+    select: { id: true, degreeType: true, generalEducationProgramId: true },
+  });
+  if (catalogPrograms.length !== selections.length) {
+    throw new HttpError(400, "A selected program no longer exists in the catalog.");
+  }
+  const catalogById = new Map(catalogPrograms.map((program) => [program.id.toLowerCase(), program]));
+  const programs: AutoFillProgram[] = selections.map((selection) => {
+    const catalog = catalogById.get(selection.programId.toLowerCase());
+    if (!catalog) throw new HttpError(400, "A selected program no longer exists in the catalog.");
+    return { id: catalog.id, role: selection.role, degreeType: catalog.degreeType, generalEducationProgramId: catalog.generalEducationProgramId };
+  });
+  const major = programs.find((program) => program.role === "MAJOR");
+  const programIds = [...new Set([
+    ...programs.map((program) => program.id),
+    ...(major?.generalEducationProgramId ? [major.generalEducationProgramId] : []),
+  ])];
+  const groups = await db.requirementGroup.findMany({
+    where: { programId: { in: programIds } },
+    orderBy: [{ programId: "asc" }, { sequence: "asc" }, { id: "asc" }],
+    select: {
+      id: true, programId: true, parentId: true, name: true, description: true, operator: true,
+      minCourses: true, maxCourses: true, minCredits: true, maxCredits: true,
+      courses: {
+        orderBy: [{ sequence: "asc" }, { id: "asc" }],
+        select: {
+          minGrade: true, creditsOverride: true,
+          course: { select: { id: true, code: true, title: true, credits: true, active: true } },
+        },
+      },
+    },
+  });
+  const trees = requirementTrees(groups);
+  // Empty catalog programs are valid and resolve to an empty proposal; absent
+  // map entries are reserved for an actual catalog-loading failure.
+  for (const programId of programIds) if (!trees.has(programId)) trees.set(programId, []);
+  const proposal = resolveCourseAutoFill({
+    programs,
+    requirementTrees: trees,
+    existingCourseIds: plan.courses.map((course) => course.courseId),
+    existingSlots: plan.requirementSlots,
+  });
+  return { plan, proposal };
+}
+
+export async function previewCourseAutoFill(planId: string, userId: string): Promise<AutoFillProposal> {
+  return (await loadProposal(prisma, planId, userId)).proposal;
+}
+
+export async function applyCourseAutoFill(planId: string, userId: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const { plan, proposal } = await loadProposal(tx, planId, userId);
+        const nextSequence = Math.max(-1, ...plan.courses.map((course) => course.sequence)) + 1;
+        if (proposal.requiredCourses.length) {
+          await tx.plannedCourse.createMany({
+            data: proposal.requiredCourses.map((item, index) => ({
+              planId,
+              courseId: item.course.id,
+              sequence: nextSequence + index,
+              // The scheduling slice will replace this with a validated term.
+              termKey: "",
+            })),
+            skipDuplicates: true,
+          });
+        }
+        if (proposal.slots.length) {
+          await tx.planRequirementSlot.createMany({
+            data: proposal.slots.map((slot) => ({
+              planId,
+              requirementId: slot.requirementId,
+              sequence: slot.sequence,
+              status: "OPEN" as const,
+              source: "AUTO_FILL" as const,
+              termKey: "",
+            })),
+            skipDuplicates: true,
+          });
+        }
+        const updated = await tx.degreePlan.findUniqueOrThrow({ where: { id: planId }, include: planInclude });
+        return { plan: workspaceResponse(updated), proposal };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (attempt < 2 && typeof error === "object" && error !== null && "code" in error && error.code === "P2034") continue;
+      throw error;
+    }
+  }
+}
