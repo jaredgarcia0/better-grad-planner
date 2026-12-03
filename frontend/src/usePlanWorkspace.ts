@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { deleteDegreePlan } from "./api/client";
+import { applyCourseAutoFill, deleteDegreePlan, previewCourseAutoFill } from "./api/client";
 import type { GraduationPlan } from "./components/PlanLibrary";
 import { importedLocalPlanIds, loadLocalPlans, loadRemotePlans, markLocalPlanImported, saveLocalPlans, saveRemotePlan } from "./planRepository";
 
@@ -111,6 +111,30 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     });
   }
 
+  async function previewAutoFill(id: string) {
+    if (!authenticated) throw new Error("Sign in to auto-fill courses from the catalog.");
+    return (await previewCourseAutoFill(id)).data;
+  }
+
+  function applyAutoFill(id: string) {
+    return enqueue(async () => {
+      if (!authenticated) throw new Error("Sign in to auto-fill courses from the catalog.");
+      const currentPlan = plansRef.current.find((plan) => plan.id === id);
+      if (!currentPlan) throw new Error("This plan could not be found. Reload your plans and try again.");
+      const result = await applyCourseAutoFill(id);
+      const generatedCourses = result.data.courses.map((entry) => ({
+        ...entry.course,
+        termId: entry.termKey ?? "",
+      }));
+      // The server is authoritative for generated courses. Keep client-only
+      // presentation state and resolved program details already in memory.
+      publish(plansRef.current.map((plan) => plan.id === id
+        ? { ...plan, courses: generatedCourses }
+        : plan));
+      return result.proposal;
+    });
+  }
+
   function deletePlan(id: string) {
     return enqueue(async () => {
       if (!workspaceId) return;
@@ -149,6 +173,6 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     localPlanCount: localCandidates.length,
     reload: () => setLoadAttempt((attempt) => attempt + 1),
     dismissSaveError: () => setSaveError(null),
-    savePlan, updatePlan, deletePlan, importLocalPlans,
+    savePlan, updatePlan, deletePlan, importLocalPlans, previewAutoFill, applyAutoFill,
   };
 }

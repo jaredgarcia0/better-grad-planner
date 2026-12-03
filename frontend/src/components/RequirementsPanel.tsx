@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState, type DragEvent } from "react";
 import {
   Course,
+  AutoFillProposal,
   getMajorGeneralEducation,
   getProgramRequirementTree,
   Program,
@@ -8,6 +9,16 @@ import {
 } from "../api/client";
 import { CourseDetailsModal } from "./CourseDetailsModal";
 import { PlanProgram } from "./PlanLibrary";
+
+type AutoFillControls = {
+  proposal: AutoFillProposal | null;
+  loading: boolean;
+  error: string | null;
+  applied: boolean;
+  preview: () => Promise<void>;
+  apply: () => Promise<void>;
+  dismiss: () => void;
+};
 
 type RequirementTab = {
   id: string;
@@ -180,9 +191,13 @@ async function loadGeneralEducationRequirements(
 export function RequirementsPanel({
   programs,
   onPlanCourse,
+  canAutoFill,
+  autoFill,
 }: {
   programs: PlanProgram[];
   onPlanCourse: (course: Course) => void;
+  canAutoFill: boolean;
+  autoFill: AutoFillControls;
 }) {
   const [programRequirements, setProgramRequirements] = useState<
     ProgramRequirements[]
@@ -281,6 +296,49 @@ export function RequirementsPanel({
             : `${programs.length} programs`}
         </span>
       </div>
+      <div className="auto-fill-actions">
+        <button className="secondary-button" type="button" disabled={!canAutoFill || loading || autoFill.loading}
+          onClick={() => { void autoFill.preview(); }}>
+          {autoFill.loading ? "Preparing preview…" : "Auto-fill courses"}
+        </button>
+        {!canAutoFill && <p className="muted">Sign in to auto-fill from the catalog.</p>}
+      </div>
+      {autoFill.error && <p className="error-message" role="alert">{autoFill.error}</p>}
+      {autoFill.proposal && (
+        <section className="auto-fill-preview" aria-live="polite">
+          <div className="auto-fill-preview__heading">
+            <div>
+              <p className="eyebrow">Auto-fill preview</p>
+              <h3>{autoFill.applied ? "Courses added to your plan" : "Review changes"}</h3>
+            </div>
+            <button className="text-button" type="button" onClick={autoFill.dismiss}>Dismiss</button>
+          </div>
+          <p>
+            {autoFill.proposal.requiredCourses.length} required course{autoFill.proposal.requiredCourses.length === 1 ? "" : "s"} to add, {autoFill.proposal.slots.length} choice slot{autoFill.proposal.slots.length === 1 ? "" : "s"} to create.
+          </p>
+          {autoFill.proposal.requiredCourses.length > 0 && <details>
+            <summary>Will add ({autoFill.proposal.requiredCourses.length})</summary>
+            <ul>{autoFill.proposal.requiredCourses.map(({ course }) => <li key={course.id}>{course.code} — {course.title}</li>)}</ul>
+          </details>}
+          {autoFill.proposal.slots.length > 0 && <details>
+            <summary>Needs your choice ({autoFill.proposal.slots.length})</summary>
+            <ul>{autoFill.proposal.slots.map((slot) => <li key={`${slot.requirementId}:${slot.sequence}`}>
+              {slot.requirementName} ({slot.candidates.length} eligible course{slot.candidates.length === 1 ? "" : "s"})
+            </li>)}</ul>
+          </details>}
+          {autoFill.proposal.existingCourseIds.length > 0 && <p className="muted">Already in your plan: {autoFill.proposal.existingCourseIds.length} course{autoFill.proposal.existingCourseIds.length === 1 ? "" : "s"}.</p>}
+          {autoFill.proposal.unresolved.length > 0 && <details open>
+            <summary>Warnings ({autoFill.proposal.unresolved.length})</summary>
+            <ul>{autoFill.proposal.unresolved.map((issue, index) => <li key={`${issue.code}:${issue.requirementId ?? index}`}>{issue.message}</li>)}</ul>
+          </details>}
+          {!autoFill.applied && <div className="auto-fill-preview__actions">
+            <button className="secondary-button" type="button" onClick={autoFill.dismiss} disabled={autoFill.loading}>Cancel</button>
+            <button className="primary-button" type="button" onClick={() => { void autoFill.apply(); }} disabled={autoFill.loading}>
+              {autoFill.loading ? "Adding…" : "Add to plan"}
+            </button>
+          </div>}
+        </section>
+      )}
       {tabs.length > 0 && (
         <div
           className="program-tabs"

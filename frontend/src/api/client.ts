@@ -73,6 +73,28 @@ export type PlanRequirementSlot = {
   selectedCourse: Course | null;
   courseLinks: { courseId: string; course: Course }[];
 };
+export type AutoFillRequirementCourse = {
+  course: Course;
+  minGrade?: string | null;
+  creditsOverride?: number | null;
+};
+export type AutoFillProposal = {
+  requiredCourses: { course: Course; requirementIds: string[] }[];
+  slots: {
+    requirementId: string;
+    sequence: number;
+    programId: string;
+    requirementName: string;
+    requirementDescription: string | null;
+    requiredCount: number;
+    minCredits: number | null;
+    maxCourses: number | null;
+    maxCredits: number | null;
+    candidates: AutoFillRequirementCourse[];
+  }[];
+  existingCourseIds: string[];
+  unresolved: { code: string; message: string; programId?: string; requirementId?: string }[];
+};
 export type CoursePrerequisite = {
   id: string;
   courseId: string;
@@ -278,6 +300,22 @@ export function saveDegreePlanWorkspace(planId: string, input: PlanWorkspaceInpu
   return apiRequest<{ data: DegreePlan }>(`/api/plans/${planId}/workspace`, {
     method: "PUT",
     body: JSON.stringify(input),
+  });
+}
+
+/** Previews catalog-backed required courses and unresolved choice slots. */
+export function previewCourseAutoFill(planId: string) {
+  return apiRequest<{ data: AutoFillProposal }>(`/api/plans/${planId}/auto-fill/preview`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+/** Applies a fresh server-side proposal and returns the refreshed workspace. */
+export function applyCourseAutoFill(planId: string) {
+  return apiRequest<{ data: DegreePlan; proposal: AutoFillProposal }>(`/api/plans/${planId}/auto-fill`, {
+    method: "POST",
+    body: JSON.stringify({}),
   });
 }
 

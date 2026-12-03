@@ -24,6 +24,7 @@ import { getTermLabel, listPlanTerms, plannerYears } from "./plannerTerms";
 import { Dashboard } from "./components/Dashboard";
 import { normalizeDashboardLayout, type DashboardWidgetType } from "./dashboardLayout";
 import { usePlanWorkspace } from "./usePlanWorkspace";
+import { useCourseAutoFill } from "./useCourseAutoFill";
 import "./workspace.css";
 
 export default function App() {
@@ -81,6 +82,7 @@ export default function App() {
   }, [workspaceId]);
 
   const activePlan = plans.find((plan) => plan.id === selectedPlanId) ?? null;
+  const autoFill = useCourseAutoFill(activePlan?.id ?? null, workspace);
 
   useEffect(() => {
     let cancelled = false;
@@ -381,7 +383,8 @@ export default function App() {
         </>;
       }
       case "course-search": return <CourseSearch plannedCourseIds={plannedCourseIds} onAdd={requestCoursePlacement} />;
-      case "requirements": return <RequirementsPanel programs={activePrograms} onPlanCourse={requestCoursePlacement} />;
+      case "requirements": return <RequirementsPanel programs={activePrograms} onPlanCourse={requestCoursePlacement}
+        canAutoFill={Boolean(user)} autoFill={autoFill} />;
       case "notes": return <section className="dashboard-summary">
         <p className="eyebrow">YOUR REMINDERS</p><h2>Plan notes</h2>
         <p className="dashboard-note-preview">{activePlan.notes || "Keep reminders, advising decisions, and useful links with this plan."}</p>

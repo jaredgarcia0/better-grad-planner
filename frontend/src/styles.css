@@ -450,7 +450,9 @@ a {
   border-right: 1px solid #1e405b;
   color: #d8e7ee;
   font-size: 13px;
-  transition: transform 180ms ease, visibility 180ms ease;
+  transition:
+    transform 180ms ease,
+    visibility 180ms ease;
 }
 .planner-shell--sidebar-hidden .plan-sidebar {
   visibility: hidden;
@@ -680,7 +682,8 @@ a {
     z-index: 1000;
     width: min(86vw, 320px);
     height: 100dvh;
-    padding: max(18px, env(safe-area-inset-top)) 17px max(18px, env(safe-area-inset-bottom));
+    padding: max(18px, env(safe-area-inset-top)) 17px
+      max(18px, env(safe-area-inset-bottom));
     box-shadow: 12px 0 32px rgba(16, 42, 67, 0.22);
     transform: translateX(-105%);
   }
