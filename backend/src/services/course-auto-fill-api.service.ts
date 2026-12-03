@@ -7,10 +7,43 @@ import {
   type AutoFillProposal,
   type RequirementNode,
 } from "./course-auto-fill.service.js";
+import {
+  scheduleCourseAutoFill,
+  type PrerequisiteEdge,
+} from "./course-auto-fill-scheduler.service.js";
 import { planInclude, workspaceResponse } from "./plan-workspace.service.js";
 
 type DatabaseClient = Prisma.TransactionClient | typeof prisma;
 type PlanProgramSelection = { programId: string; role: "MAJOR" | "MINOR" | "CERTIFICATE" };
+
+function catalogTermKey(term: { code: string; name: string; startsOn: Date }) {
+  const text = `${term.code} ${term.name}`.toLowerCase();
+  const match = /(fall|winter|spring)[\s_-]*(\d{4})|(\d{4})[\s_-]*(fall|winter|spring)/.exec(text);
+  if (match) return `${match[1] ?? match[4]}-${match[2] ?? match[3]}`;
+  const month = term.startsOn.getUTCMonth();
+  return `${month < 4 ? "winter" : month < 8 ? "spring" : "fall"}-${term.startsOn.getUTCFullYear()}`;
+}
+
+async function loadPrerequisites(db: DatabaseClient, courseIds: readonly string[]): Promise<PrerequisiteEdge[]> {
+  const seen = new Set<string>();
+  let frontier = [...new Set(courseIds)];
+  const edges: PrerequisiteEdge[] = [];
+  while (frontier.length) {
+    const batch = frontier.filter((id) => !seen.has(id.toLowerCase()));
+    batch.forEach((id) => seen.add(id.toLowerCase()));
+    if (!batch.length) break;
+    const found = await db.coursePrerequisite.findMany({
+      where: { courseId: { in: batch } },
+      select: {
+        courseId: true, type: true, groupNumber: true, isAlternative: true,
+        prerequisiteCourse: { select: { id: true, code: true, title: true, credits: true, active: true } },
+      },
+    }) ?? [];
+    edges.push(...found);
+    frontier = found.map((edge) => edge.prerequisiteCourse.id);
+  }
+  return edges;
+}
 
 function planPrograms(plan: { programId: string; programs: Prisma.JsonValue | null }): PlanProgramSelection[] {
   // Plans created before workspace snapshots only have programId. Keep those
@@ -84,9 +117,12 @@ async function loadProposal(db: DatabaseClient, planId: string, userId: string) 
     where: { id: planId, userId },
     select: {
       id: true,
+      userId: true,
       programId: true,
       programs: true,
-      courses: { select: { courseId: true, sequence: true } },
+      startTerm: true,
+      endTerm: true,
+      courses: { select: { courseId: true, sequence: true, termKey: true, course: { select: { credits: true } } } },
       requirementSlots: { select: { requirementId: true, sequence: true, status: true, selectedCourseId: true } },
     },
   });
@@ -95,7 +131,7 @@ async function loadProposal(db: DatabaseClient, planId: string, userId: string) 
   const selections = planPrograms(plan);
   const catalogPrograms = await db.degreeProgram.findMany({
     where: { id: { in: selections.map((selection) => selection.programId) } },
-    select: { id: true, degreeType: true, generalEducationProgramId: true },
+    select: { id: true, universityId: true, degreeType: true, generalEducationProgramId: true },
   });
   if (catalogPrograms.length !== selections.length) {
     throw new HttpError(400, "A selected program no longer exists in the catalog.");
@@ -130,11 +166,33 @@ async function loadProposal(db: DatabaseClient, planId: string, userId: string) 
   // Empty catalog programs are valid and resolve to an empty proposal; absent
   // map entries are reserved for an actual catalog-loading failure.
   for (const programId of programIds) if (!trees.has(programId)) trees.set(programId, []);
-  const proposal = resolveCourseAutoFill({
+  const resolved = resolveCourseAutoFill({
     programs,
     requirementTrees: trees,
     existingCourseIds: plan.courses.map((course) => course.courseId),
     existingSlots: plan.requirementSlots,
+  });
+  const majorCatalog = catalogPrograms.find((program) => program.id.toLowerCase() === major!.id.toLowerCase())!;
+  const [terms, completed, transfers, prerequisiteEdges] = await Promise.all([
+    db.academicTerm.findMany({
+      where: { universityId: majorCatalog.universityId },
+      select: { code: true, name: true, startsOn: true },
+      orderBy: { startsOn: "asc" },
+    }) ?? [],
+    db.completedCourse.findMany({ where: { userId }, select: { courseId: true } }) ?? [],
+    db.transferCourse.findMany({ where: { userId }, select: { courseId: true } }) ?? [],
+    loadPrerequisites(db, resolved.requiredCourses.map((item) => item.course.id)),
+  ]);
+  const proposal = scheduleCourseAutoFill({
+    proposal: resolved,
+    terms: terms.map((term) => ({ key: catalogTermKey(term), startsOn: term.startsOn })),
+    startTerm: plan.startTerm,
+    endTerm: plan.endTerm,
+    existingCourses: plan.courses.map((course) => ({
+      courseId: course.courseId, credits: course.course?.credits ?? 0, termKey: course.termKey,
+    })),
+    completedCourseIds: [...completed.map((course) => course.courseId), ...transfers.map((course) => course.courseId)],
+    prerequisiteEdges,
   });
   return { plan, proposal };
 }
@@ -155,8 +213,7 @@ export async function applyCourseAutoFill(planId: string, userId: string) {
               planId,
               courseId: item.course.id,
               sequence: nextSequence + index,
-              // The scheduling slice will replace this with a validated term.
-              termKey: "",
+              termKey: item.termKey ?? "",
             })),
             skipDuplicates: true,
           });
@@ -169,7 +226,7 @@ export async function applyCourseAutoFill(planId: string, userId: string) {
               sequence: slot.sequence,
               status: "OPEN" as const,
               source: "AUTO_FILL" as const,
-              termKey: "",
+              termKey: slot.termKey ?? "",
             })),
             skipDuplicates: true,
           });

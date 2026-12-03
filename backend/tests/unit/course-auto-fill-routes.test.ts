@@ -43,11 +43,12 @@ describe("course auto-fill routes", () => {
     prismaMocks.degreePlan.findFirst.mockResolvedValue(plan());
     prismaMocks.degreeProgram.findMany.mockResolvedValue([programFixture({ generalEducationProgramId: null })]);
     prismaMocks.requirementGroup.findMany.mockResolvedValue([requiredGroup()]);
+    prismaMocks.academicTerm.findMany.mockResolvedValue([{ code: "2026-FALL", name: "Fall 2026", startsOn: new Date("2026-09-01") }]);
     prismaMocks.$transaction.mockImplementation(async (callback) => callback(prismaMocks));
     prismaMocks.degreePlan.findUniqueOrThrow.mockResolvedValue({
       ...plan(),
       program: programFixture(),
-      courses: [{ id: "generated", courseId: testIds.course, termKey: "", term: null, course: courseFixture() }],
+      courses: [{ id: "generated", courseId: testIds.course, termKey: "fall-2026", term: null, course: courseFixture() }],
       requirementSlots: [],
     });
   });
@@ -96,7 +97,7 @@ describe("course auto-fill routes", () => {
       }),
     ]);
     prismaMocks.degreePlan.findFirst.mockResolvedValue(plan({
-      courses: [{ courseId: testIds.secondCourse, sequence: 4 }],
+      courses: [{ courseId: testIds.secondCourse, sequence: 4, termKey: "", course: courseFixture({ id: testIds.secondCourse }) }],
       requirementSlots: [],
     }));
 
@@ -105,12 +106,12 @@ describe("course auto-fill routes", () => {
     expect(response.status).toBe(200);
     expect(prismaMocks.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
     expect(prismaMocks.plannedCourse.createMany).toHaveBeenCalledWith({
-      data: [{ planId, courseId: testIds.course, sequence: 5, termKey: "" }],
+      data: [{ planId, courseId: testIds.course, sequence: 5, termKey: "fall-2026" }],
       skipDuplicates: true,
     });
     // The already planned elective satisfies its choice group, so no duplicate slot is created.
     expect(prismaMocks.planRequirementSlot.createMany).not.toHaveBeenCalled();
-    expect(response.body).toMatchObject({ data: { id: planId, courses: [{ courseId: testIds.course, termKey: "" }] } });
+    expect(response.body).toMatchObject({ data: { id: planId, courses: [{ courseId: testIds.course, termKey: "fall-2026" }] } });
   });
 
   it("returns 404 for another user's plan before catalog reads or writes", async () => {

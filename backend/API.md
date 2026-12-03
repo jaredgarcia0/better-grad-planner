@@ -121,8 +121,10 @@ serializable transaction, inserts only missing courses and slots, and returns
 the refreshed workspace plus the proposal. Both endpoints require ownership of
 the plan and return `404` for another user's plan.
 
-The current API slice leaves generated work with an empty `termKey`; prerequisite
-and capacity-aware semester scheduling is a later auto-fill slice.
+Generated work is assigned to catalog academic terms within the plan's selected
+range. Auto-fill preserves existing placements, caps each term at 18 credits,
+and reports prerequisite or capacity conflicts rather than silently overfilling
+or moving existing work.
 
 ### Dashboard layouts
 

@@ -75,6 +75,8 @@ export type ProposedCourse = {
   course: CatalogCourse;
   /** Every required group that this one planned course covers. */
   requirementIds: string[];
+  /** Filled by the semester scheduler; empty only when it reports a conflict. */
+  termKey?: string;
 };
 
 export type ProposedRequirementSlot = {
@@ -88,6 +90,8 @@ export type ProposedRequirementSlot = {
   maxCourses: number | null;
   maxCredits: number | null;
   candidates: RequirementCourse[];
+  /** Filled by the semester scheduler; empty only when it reports a conflict. */
+  termKey?: string;
 };
 
 export type UnresolvedRequirement = {
@@ -99,7 +103,10 @@ export type UnresolvedRequirement = {
     | "INVALID_CARDINALITY"
     | "NO_ELIGIBLE_CANDIDATES"
     | "INACTIVE_REQUIRED_COURSE"
-    | "ITEM_LIMIT_EXCEEDED";
+    | "ITEM_LIMIT_EXCEEDED"
+    | "NO_SCHEDULING_TERMS"
+    | "PREREQUISITE_CYCLE"
+    | "SCHEDULING_CONFLICT";
   message: string;
   programId?: string;
   requirementId?: string;

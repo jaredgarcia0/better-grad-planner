@@ -79,7 +79,7 @@ export type AutoFillRequirementCourse = {
   creditsOverride?: number | null;
 };
 export type AutoFillProposal = {
-  requiredCourses: { course: Course; requirementIds: string[] }[];
+  requiredCourses: { course: Course; requirementIds: string[]; termKey?: string }[];
   slots: {
     requirementId: string;
     sequence: number;
@@ -91,6 +91,7 @@ export type AutoFillProposal = {
     maxCourses: number | null;
     maxCredits: number | null;
     candidates: AutoFillRequirementCourse[];
+    termKey?: string;
   }[];
   existingCourseIds: string[];
   unresolved: { code: string; message: string; programId?: string; requirementId?: string }[];
