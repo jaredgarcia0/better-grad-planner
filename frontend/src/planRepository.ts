@@ -86,6 +86,7 @@ export async function loadRemotePlans(): Promise<GraduationPlan[]> {
       requirementLayout: record.requirementLayout ?? undefined,
       dashboardLayout: normalizeDashboardLayout(record.dashboardLayout),
       courses: (record.courses ?? []).map((entry) => ({ ...entry.course, termId: legacyTermKey(entry) })),
+      requirementSlots: record.requirementSlots ?? [],
     });
     if (!plan) throw new Error(`Unable to load the programs for “${record.name}”.`);
     return plan;
@@ -104,5 +105,14 @@ export async function saveRemotePlan(plan: GraduationPlan) {
     requirementLayout: plan.requirementLayout,
     dashboardLayout: normalizeDashboardLayout(plan.dashboardLayout),
     courses: plan.courses.map((course) => ({ courseId: course.id, termKey: course.termId })),
+    requirementSlots: plan.requirementSlots?.map((slot) => ({
+      requirementId: slot.requirementId,
+      sequence: slot.sequence,
+      selectedCourseId: slot.selectedCourseId,
+      status: slot.status,
+      source: slot.source,
+      termKey: slot.termKey ?? "",
+      notes: slot.notes,
+    })),
   });
 }

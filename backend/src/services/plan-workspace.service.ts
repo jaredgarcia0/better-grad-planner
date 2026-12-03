@@ -90,8 +90,15 @@ async function saveRequirementSlots(
     await tx.planRequirementSlot.deleteMany({ where: { id: { in: removedIds } } });
   }
 
-  // Rebuild only the coverage rows. Slot IDs stay stable for retained keys.
-  await tx.planRequirementSlotCourse.deleteMany({ where: { slot: { planId } } });
+  // Rebuild only coverage for slots that remain. Filtering by slot IDs keeps
+  // this write on the slot primary key instead of joining every slot in a plan,
+  // which can otherwise make an interactive serializable transaction time out.
+  const retainedSlotIds = existing
+    .filter((slot) => incomingKeys.has(slotKey(slot)))
+    .map((slot) => slot.id);
+  if (retainedSlotIds.length) {
+    await tx.planRequirementSlotCourse.deleteMany({ where: { slotId: { in: retainedSlotIds } } });
+  }
   const selectedLinks: { slotId: string; courseId: string }[] = [];
   for (const slot of slots) {
     const data = {
@@ -185,7 +192,13 @@ export async function savePlanWorkspace(id: string, userId: string, snapshot: Pl
         // Read inside the same transaction so the response matches the committed snapshot.
         const plan = await tx.degreePlan.findUniqueOrThrow({ where: { id }, include: planInclude });
         return workspaceResponse(plan);
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        // A selection writes both the planned course and its slot coverage.
+        // Allow normal database lock waits instead of Prisma's short default.
+        maxWait: 10_000,
+        timeout: 30_000,
+      });
     } catch (error) {
       if (attempt < 2 && typeof error === "object" && error !== null && "code" in error && error.code === "P2034") continue;
       throw error;

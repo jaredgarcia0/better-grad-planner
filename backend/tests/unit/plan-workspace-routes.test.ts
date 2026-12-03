@@ -54,7 +54,9 @@ describe("authenticated workspace snapshots", () => {
       dashboardLayout: null, program: { id: testIds.program, name: "Computer Science" },
       courses: [{ course: { id: testIds.course, code: "CS 101" }, termKey: "fall-2026", term: null }],
     });
-    expect(prismaMocks.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+    expect(prismaMocks.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({
+      isolationLevel: "Serializable", maxWait: 10_000, timeout: 30_000,
+    }));
     expect(prismaMocks.degreePlan.create).toHaveBeenCalledWith({ data: {
       ...snapshot(), courses: undefined, id: planId, userId: testIds.user, dashboardLayout: Prisma.JsonNull,
     } });

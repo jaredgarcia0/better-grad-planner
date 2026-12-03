@@ -229,9 +229,25 @@ Both routes must verify plan ownership. The apply operation should use the same 
 - preserve terms, notes, dashboard layout, and manually added courses; and
 - return the updated plan, slots, and an unresolved/warning summary.
 
-Consider extending the existing workspace endpoint instead of adding a second write path if the team wants all plan mutations to remain snapshot-based. In that design, extend `PlanWorkspaceInput` with `requirementSlots`, update `planWorkspaceSchema`, and make `savePlanWorkspace` persist courses and slots in the same replacement transaction. Do not allow the frontend alone to create arbitrary requirement associations.
+### 3. Add targeted requirement-slot mutations
 
-### 3. Add response and validation types
+Do **not** save a selected candidate by replacing the entire plan workspace. A candidate click changes one slot and may add one planned course; routing it through a whole-workspace snapshot makes the UI wait behind unrelated queued saves and makes the database revalidate, rewrite, and reload every course and slot in the plan.
+
+Add authenticated, ownership-checked endpoints such as:
+
+- `PATCH /api/plans/:planId/requirement-slots/:slotId` — select a candidate, clear a selection, or mark a slot `DISMISSED`/`OPEN`;
+- optionally, `POST /api/plans/:planId/requirement-slots/:slotId/select` if a separate action-specific route is clearer.
+
+The request must contain only the intended state transition (`selectedCourseId` or status), plus a plan/slot version or `updatedAt` value for conflict detection. The server must validate that the slot belongs to the plan and user, its requirement still belongs to a selected program or the major's GE program, and the selected course is eligible for that requirement. It must then, in one short transaction:
+
+1. revalidate prerequisite, term-boundary, and 18-credit-cap consequences for the selected course;
+2. add the course only when it is not already planned;
+3. update only the addressed slot and its coverage association; and
+4. return the changed course, slot, any scheduling adjustment, and a conflict/warning summary.
+
+Do not delete and rebuild coverage associations for every slot, update every planned course, or reload the complete workspace for this operation. The existing snapshot workspace endpoint remains appropriate for broad edits such as plan details, bulk moves, and dashboard layout changes.
+
+### 4. Add response and validation types
 
 Update `frontend/src/api/client.ts` types and backend schemas for:
 
@@ -246,7 +262,9 @@ Keep UUID, role, duplicate, ownership, and course-existence validation on the ba
 
 ### 1. Add a shared auto-fill hook/service
 
-Add an API wrapper and a hook near the planner state, rather than embedding the algorithm in `RequirementsPanel`. The hook should expose `preview`, `apply`, `loading`, `error`, and result state. It should use the existing workspace queue so an auto-fill save cannot race with a course move, note save, or plan edit.
+Add an API wrapper and a hook near the planner state, rather than embedding the algorithm in `RequirementsPanel`. The hook should expose `preview`, `apply`, `loading`, `error`, and result state. It should use the existing workspace queue so an auto-fill apply cannot race with a course move, note save, or plan edit.
+
+Candidate selection, clearing, dismissal, and reopening must use the targeted slot endpoint rather than the workspace queue's full snapshot save. Update the local course/slot state optimistically, disable only the addressed slot while its request is pending, and roll back that one change if the server rejects it. A conflict response should refresh only the affected slot/course data or prompt the user to reload; it must not make the modal appear frozen behind unrelated workspace writes.
 
 The active program input should come from `getPlanPrograms(activePlan)`, which already includes major, minor, and certificate roles. The UI should not infer GE from the visible tabs; the backend/catalog relationship is authoritative.
 
@@ -322,6 +340,8 @@ Extend the existing plan workspace tests and add auto-fill route tests for:
 - rollback when one catalog reference is invalid; and
 - concurrent auto-fill requests producing one consistent result.
 
+Add targeted slot-mutation tests for candidate eligibility, ownership, duplicate-course reuse/cross-crediting, clear/dismiss/reopen transitions, prerequisite or capacity conflicts, stale-version conflicts, and a guarantee that selecting one slot does not rewrite unrelated planned courses or slot associations.
+
 ### Frontend tests
 
 Add model/component tests for:
@@ -330,6 +350,7 @@ Add model/component tests for:
 - confirmation/cancellation;
 - rendering and selecting a placeholder candidate;
 - clearing/replacing a selected candidate;
+- optimistic slot selection with a pending/error rollback state;
 - no duplicate planned course after repeated auto-fill;
 - preserving manual courses and their terms; and
 - disabled/loading/error states.
@@ -354,11 +375,12 @@ Verify a real catalog combination with required courses and multiple elective gr
 2. **First implementation slice — slot persistence groundwork (implemented):** Prisma slot model/enums and migration, cross-credit associations, workspace/API types, transactional slot persistence, and migration/workspace tests are in place while preserving existing plans and courses. The migration still needs to be deployed to each target database.
 3. Implement and unit-test the pure resolver against fixture requirement trees.
 4. Add backend preview/apply service and routes, including transaction and ownership checks.
-5. Extend workspace/client types and the frontend workspace queue.
-6. Add preview/confirmation UI.
-7. Add planner slot rendering and candidate selection.
-8. Add stale-slot handling for program changes.
-9. Run typecheck, backend tests, frontend tests, and production build; then perform the manual acceptance checks.
+5. Add the targeted requirement-slot mutation endpoint and its short transactional scheduler validation; do not use full workspace replacement for a choice click.
+6. Extend workspace/client types and the frontend workspace queue.
+7. Add preview/confirmation UI.
+8. Add modal slot rendering and optimistic candidate selection through the targeted endpoint.
+9. Add stale-slot handling for program changes.
+10. Run typecheck, backend tests, frontend tests, and production build; then perform the manual acceptance checks.
 
 ## Definition of done
 

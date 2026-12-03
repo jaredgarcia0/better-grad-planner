@@ -2,6 +2,8 @@ import { useEffect, useId, useMemo, useState, type DragEvent } from "react";
 import {
   Course,
   AutoFillProposal,
+  PlanRequirementSlot,
+  RequirementCourseLink,
   getMajorGeneralEducation,
   getProgramRequirementTree,
   Program,
@@ -10,6 +12,11 @@ import {
 import { CourseDetailsModal } from "./CourseDetailsModal";
 import { PlanProgram } from "./PlanLibrary";
 
+type RequirementTab = {
+  id: string;
+  program: Program;
+  label: string;
+};
 type AutoFillControls = {
   proposal: AutoFillProposal | null;
   loading: boolean;
@@ -19,12 +26,7 @@ type AutoFillControls = {
   apply: () => Promise<void>;
   dismiss: () => void;
 };
-
-type RequirementTab = {
-  id: string;
-  program: Program;
-  label: string;
-};
+export type SlotCandidate = Pick<RequirementCourseLink, "course" | "creditsOverride" | "minGrade">;
 type ProgramRequirements = { tab: RequirementTab; groups: RequirementNode[] };
 type CourseSelection = {
   course: Course;
@@ -34,6 +36,19 @@ type CourseSelection = {
 
 function roleLabel(role: PlanProgram["role"]) {
   return role[0] + role.slice(1).toLowerCase();
+}
+function findRequirement(groups: readonly RequirementNode[], requirementId: string): RequirementNode | null {
+  for (const group of groups) {
+    if (group.id === requirementId) return group;
+    const child = findRequirement(group.children, requirementId);
+    if (child) return child;
+  }
+  return null;
+}
+function slotCandidates(group: RequirementNode | null): SlotCandidate[] {
+  if (!group) return [];
+  const candidates = [...group.courses, ...group.children.flatMap(slotCandidates)];
+  return [...new Map(candidates.map((candidate) => [candidate.course.id.toLowerCase(), candidate])).values()];
 }
 
 function groupConstraints(group: RequirementNode) {
@@ -193,11 +208,25 @@ export function RequirementsPanel({
   onPlanCourse,
   canAutoFill,
   autoFill,
+  requirementSlots,
+  onClearSlot,
+  onDismissSlot,
+  onReopenSlot,
+  onChooseSlot,
+  autoFillLoading,
+  onOpenAutoFill,
 }: {
   programs: PlanProgram[];
   onPlanCourse: (course: Course) => void;
   canAutoFill: boolean;
   autoFill: AutoFillControls;
+  requirementSlots: PlanRequirementSlot[];
+  onClearSlot: (slot: PlanRequirementSlot) => void;
+  onDismissSlot: (slot: PlanRequirementSlot) => void;
+  onReopenSlot: (slot: PlanRequirementSlot) => void;
+  onChooseSlot: (slot: PlanRequirementSlot, candidates: SlotCandidate[]) => void;
+  autoFillLoading: boolean;
+  onOpenAutoFill: () => void;
 }) {
   const [programRequirements, setProgramRequirements] = useState<
     ProgramRequirements[]
@@ -273,6 +302,7 @@ export function RequirementsPanel({
     () => activeRequirements?.groups ?? [],
     [activeRequirements],
   );
+  const slotRequirements = useMemo(() => programRequirements.flatMap(({ groups }) => groups), [programRequirements]);
 
   function toggleGroup(id: string) {
     setExpandedGroupIds((current) => {
@@ -297,14 +327,14 @@ export function RequirementsPanel({
         </span>
       </div>
       <div className="auto-fill-actions">
-        <button className="secondary-button" type="button" disabled={!canAutoFill || loading || autoFill.loading}
-          onClick={() => { void autoFill.preview(); }}>
+        <button className="secondary-button" type="button" disabled={!canAutoFill || loading || autoFillLoading}
+          onClick={onOpenAutoFill}>
           {autoFill.loading ? "Preparing preview…" : "Auto-fill courses"}
         </button>
         {!canAutoFill && <p className="muted">Sign in to auto-fill from the catalog.</p>}
       </div>
       {autoFill.error && <p className="error-message" role="alert">{autoFill.error}</p>}
-      {autoFill.proposal && (
+      {false && autoFill.proposal && (
         <section className="auto-fill-preview" aria-live="polite">
           <div className="auto-fill-preview__heading">
             <div>
@@ -337,6 +367,54 @@ export function RequirementsPanel({
               {autoFill.loading ? "Adding…" : "Add to plan"}
             </button>
           </div>}
+        </section>
+      )}
+      {false && autoFill.proposal && requirementSlots.length > 0 && (
+        <section className="requirement-slots" aria-labelledby="requirement-slots-title">
+          <div className="requirement-slots__heading">
+            <div>
+              <p className="eyebrow">Your choices</p>
+              <h3 id="requirement-slots-title">Unscheduled requirements</h3>
+            </div>
+            <span className="result-count">{requirementSlots.filter((slot) => slot.status === "OPEN").length} open</span>
+          </div>
+          {requirementSlots.map((slot) => {
+            const requirement = findRequirement(slotRequirements, slot.requirementId);
+            const candidates = slotCandidates(requirement);
+            const selected = slot.selectedCourse
+              ?? candidates.find((candidate) => candidate.course.id === slot.selectedCourseId)?.course
+              ?? null;
+            return (
+              <article className={`requirement-slot requirement-slot--${slot.status.toLowerCase()}`} key={slot.id}>
+                <div className="requirement-slot__summary">
+                  <div>
+                    <strong>{slot.requirement.name}</strong>
+                    {slot.termKey && <span>Suggested: {slot.termKey.replace("-", " ")}</span>}
+                  </div>
+                  <span>{slot.status === "SELECTED" ? "Selected" : slot.status === "DISMISSED" ? "Dismissed" : "Needs a choice"}</span>
+                </div>
+                {slot.status === "SELECTED" && selected ? (
+                  <div className="requirement-slot__selected">
+                    <span><strong>{selected.code}</strong> · {selected.title}</span>
+                    <button className="text-button" type="button" onClick={() => onClearSlot(slot)}>Clear choice</button>
+                  </div>
+                ) : slot.status === "DISMISSED" ? (
+                  <div className="requirement-slot__selected">
+                    <span>This choice is marked as handled elsewhere.</span>
+                    <button className="text-button" type="button" onClick={() => onReopenSlot(slot)}>Reopen</button>
+                  </div>
+                ) : (
+                  <>
+                    {requirement?.description && <p className="muted">{requirement.description}</p>}
+                    <button className="secondary-button" type="button" disabled={!candidates.length}
+                      onClick={() => onChooseSlot(slot, candidates)}>Choose course</button>
+                    {!candidates.length && <p className="muted">Eligible courses are unavailable. Refresh the requirement list and try again.</p>}
+                    <button className="text-button requirement-slot__dismiss" type="button" onClick={() => onDismissSlot(slot)}>Mark as handled elsewhere</button>
+                  </>
+                )}
+              </article>
+            );
+          })}
         </section>
       )}
       {tabs.length > 0 && (

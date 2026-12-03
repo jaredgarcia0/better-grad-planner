@@ -1663,6 +1663,9 @@ footer {
   padding: 24px;
   background: var(--bg-rgb-16-42-67-350);
 }
+.placement-overlay--requirement-choice {
+  z-index: 40;
+}
 .placement-dialog {
   width: min(430px, 100%);
   background: var(--bg-ffffff);

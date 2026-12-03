@@ -129,7 +129,11 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
       // The server is authoritative for generated courses. Keep client-only
       // presentation state and resolved program details already in memory.
       publish(plansRef.current.map((plan) => plan.id === id
-        ? { ...plan, courses: generatedCourses }
+        ? {
+          ...plan,
+          courses: generatedCourses,
+          requirementSlots: result.data.requirementSlots ?? plan.requirementSlots ?? [],
+        }
         : plan));
       return result.proposal;
     });

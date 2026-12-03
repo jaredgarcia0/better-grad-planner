@@ -16,11 +16,13 @@ export function useCourseAutoFill(planId: string | null, workspace: AutoFillWork
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState(false);
+  const [appliedCounts, setAppliedCounts] = useState<{ courses: number; slots: number } | null>(null);
 
   useEffect(() => {
     setProposal(null);
     setError(null);
     setApplied(false);
+    setAppliedCounts(null);
   }, [planId]);
 
   const preview = useCallback(async () => {
@@ -28,6 +30,7 @@ export function useCourseAutoFill(planId: string | null, workspace: AutoFillWork
     setLoading(true);
     setError(null);
     setApplied(false);
+    setAppliedCounts(null);
     try {
       setProposal(await workspace.previewAutoFill(planId));
     } catch (reason) {
@@ -42,7 +45,9 @@ export function useCourseAutoFill(planId: string | null, workspace: AutoFillWork
     setLoading(true);
     setError(null);
     try {
+      const counts = proposal && { courses: proposal.requiredCourses.length, slots: proposal.slots.length };
       setProposal(await workspace.applyAutoFill(planId));
+      setAppliedCounts(counts ?? null);
       setApplied(true);
     } catch (reason) {
       setError(message(reason));
@@ -55,7 +60,8 @@ export function useCourseAutoFill(planId: string | null, workspace: AutoFillWork
     setProposal(null);
     setError(null);
     setApplied(false);
+    setAppliedCounts(null);
   }, []);
 
-  return { proposal, loading, error, applied, preview, apply, dismiss };
+  return { proposal, loading, error, applied, appliedCounts, preview, apply, dismiss };
 }

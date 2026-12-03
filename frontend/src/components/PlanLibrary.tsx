@@ -5,6 +5,7 @@ import {
   getTermLabel,
   listPlanTerms,
 } from "../plannerTerms";
+import type { PlanRequirementSlot } from "../api/client";
 import { PlannedCourse } from "./PlanBoard";
 import { normalizeDashboardLayout, type DashboardLayout } from "../dashboardLayout";
 
@@ -18,6 +19,8 @@ export type GraduationPlan = {
   startTerm: string;
   endTerm: string;
   courses: PlannedCourse[];
+  /** Catalog-backed choices created by auto-fill. Kept separate from real courses. */
+  requirementSlots?: PlanRequirementSlot[];
   notes?: string;
   requirementLayout?: import("../api/client").RequirementSectionId[];
   dashboardLayout?: DashboardLayout;
