@@ -6,6 +6,7 @@ import {
   type Program,
 } from "./api/client";
 import { getPlanPrograms, normalizeGraduationPlan, type GraduationPlan } from "./components/PlanLibrary";
+import { normalizeCourseStatus } from "./courseStatus";
 import { normalizeDashboardLayout } from "./dashboardLayout";
 
 export function savedPlansKey(workspaceId: string) {
@@ -85,7 +86,9 @@ export async function loadRemotePlans(): Promise<GraduationPlan[]> {
       notes: record.notes ?? "",
       requirementLayout: record.requirementLayout ?? undefined,
       dashboardLayout: normalizeDashboardLayout(record.dashboardLayout),
-      courses: (record.courses ?? []).map((entry) => ({ ...entry.course, termId: legacyTermKey(entry) })),
+      courses: (record.courses ?? []).map((entry) => ({
+        ...entry.course, termId: legacyTermKey(entry), status: normalizeCourseStatus(entry.status),
+      })),
     });
     if (!plan) throw new Error(`Unable to load the programs for “${record.name}”.`);
     return plan;
@@ -103,6 +106,6 @@ export async function saveRemotePlan(plan: GraduationPlan) {
     notes: plan.notes ?? "",
     requirementLayout: plan.requirementLayout,
     dashboardLayout: normalizeDashboardLayout(plan.dashboardLayout),
-    courses: plan.courses.map((course) => ({ courseId: course.id, termKey: course.termId })),
+    courses: plan.courses.map((course) => ({ courseId: course.id, termKey: course.termId, status: course.status })),
   });
 }

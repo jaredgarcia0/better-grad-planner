@@ -73,12 +73,19 @@ describe("workspace snapshot validation", () => {
     { courses: [{ courseId: testIds.course, termKey: "fall-2026\n" }] },
     { courses: [{ courseId: testIds.course, termKey: null }] },
     { courses: [{ courseId: "bad-id", termKey: "" }] },
+    { courses: [{ courseId: testIds.course, termKey: "", status: "DROPPED" }] },
+    { courses: [{ courseId: testIds.course, termKey: "", status: null }] },
     { courses: [{ courseId: testIds.course, termKey: "" }, { courseId: testIds.course, termKey: "spring-2027" }] },
     { courses: Array.from({ length: 501 }, () => ({ courseId: testIds.course, termKey: "" })) },
     { dashboardLayout: undefined }, { courses: undefined }, { startTerm: undefined },
     { userId: testIds.secondUser }, { requirementLayout: ["unknown"] },
   ])("rejects invalid snapshot %#", (invalid) => {
     expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), ...invalid }).success).toBe(false);
+  });
+
+  it.each(["PLANNED", "IN_PROGRESS", "COMPLETED"])("accepts course status %s", (status) => {
+    const courses = [{ courseId: testIds.course, termKey: "fall-2026", status }];
+    expect(planWorkspaceSchema.parse({ ...snapshotFixture(), courses }).courses).toEqual(courses);
   });
 
   it("accepts exactly 500 distinct courses", () => {

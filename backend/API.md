@@ -103,8 +103,9 @@ DELETE /api/transfer-courses/:id
 Plan creation accepts `programId`, `name`, optional `notes`, optional `status`
 (`DRAFT`, `ARCHIVED`, or `DECLARED`), and optional `isDefault`. Planned-course
 creation accepts `courseId`, optional UUID `termId`, optional nullable semester
-slug `termKey` (e.g. `fall-2026` or `""` for unassigned), `sequence`, and optional
-`notes`. Completed courses accept `courseId`, optional `termId`, `grade`,
+slug `termKey` (e.g. `fall-2026` or `""` for unassigned), optional `status`
+(`PLANNED`, `IN_PROGRESS`, or `COMPLETED`; defaults to `PLANNED`), `sequence`, and
+optional `notes`. Completed courses accept `courseId`, optional `termId`, `grade`,
 `creditsEarned`, and `completedOn`; transfer courses replace `termId` with an
 optional `transferSource`.
 
@@ -168,12 +169,13 @@ the endpoint cannot take ownership of it. A session cookie is required.
   "dashboardLayout": null,
   "requirementLayout": ["major", "general", "electives"],
   "courses": [
-    { "courseId": "33333333-3333-4333-8333-333333333333", "termKey": "fall-2026" }
+    { "courseId": "33333333-3333-4333-8333-333333333333", "termKey": "fall-2026", "status": "IN_PROGRESS" }
   ]
 }
 ```
 
-All shown properties except `requirementLayout` are required. Unknown snapshot,
+All shown properties except `requirementLayout` and each course's `status` are
+required. Unknown snapshot,
 program reference, and course entry properties are rejected. `name` is trimmed,
 nonblank, and limited to 80 characters for this endpoint; legacy POST/PATCH name
 behavior remains unchanged. `notes` is a string, including `""` to clear notes.
@@ -205,6 +207,11 @@ Plan `updatedAt` may advance on repeated saves. Status and default-plan settings
 are preserved on update and use existing defaults on create. An omitted
 `requirementLayout` preserves its previous value.
 
+Each course's `status` is `PLANNED`, `IN_PROGRESS`, or `COMPLETED` and belongs to
+that plan only; it does not create or change `/api/completed-courses` records. An
+omitted `status` keeps a retained course's saved value and is `PLANNED` for a new
+course.
+
 Success is `200` for both create and update, with `{ "data": plan }`. A bad
 snapshot, missing catalog reference, or incompatible program role returns `400`.
 Authentication failures return `401`. Existing `(userId, name)` uniqueness is
@@ -221,7 +228,7 @@ plans; no catalog migration or automatic backfill is performed. Responses also
 include the primary `program` summary (all scalar fields such as `id`, `name`,
 `code`, `degreeType`, `catalogYear`, `universityId`, `totalCredits`) and ordered
 `courses`. Each course entry includes `id`, `planId`, `courseId`, `termKey`,
-`termId`, `sequence`, `notes`, a `course` summary (all scalar fields including
+`termId`, `status`, `sequence`, `notes`, a `course` summary (all scalar fields including
 `id`, `code`, `title`, `credits`, `description`), and `term`. For a legacy UUID
 term link, `term` includes its scalar fields and `startDate` (an ISO date alias
 for `startsOn`); otherwise `term` is null. A legacy null `termKey` remains null
@@ -230,13 +237,15 @@ in responses so the client can map `term.name` or render it as unassigned.
 Plan listing retains its pagination envelope and status filter. Clients must
 load all plan pages. Nested courses are complete and are not separately
 paginated in these responses. The existing `/courses` list endpoint remains
-paginated and also includes `termKey`.
+paginated and also includes `termKey` and `status`.
 
 ### Schema deployment and verification
 
 `prisma/migrations/20261106000000_plan_workspace/migration.sql` only adds nullable
 columns to `DegreePlan` and `PlannedCourse`; it does not rewrite existing data.
-Apply it through your normal deployment process before running the updated API.
+`prisma/migrations/20261207000000_planned_course_status/migration.sql` adds
+`PlannedCourse.status`, setting existing rows to `PLANNED`.
+Apply both through your normal deployment process before running the updated API.
 Client generation does not apply migrations or connect to a database:
 
 ```bash

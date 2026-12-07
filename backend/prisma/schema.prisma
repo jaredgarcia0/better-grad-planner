@@ -53,6 +53,12 @@ enum DegreePlanStatus {
   DECLARED
 }
 
+enum PlannedCourseStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+}
+
 model User {
   id                     String                  @id @default(uuid()) @db.Uuid
   email                  String                  @unique
@@ -216,6 +222,7 @@ model PlannedCourse {
   courseId String  @db.Uuid
   termId   String? @db.Uuid
   termKey  String?
+  status   PlannedCourseStatus @default(PLANNED)
   sequence Int     @default(0)
   notes    String?
 
