@@ -112,6 +112,7 @@ export const listPlannedCourses = asyncHandler(async (req, res) => {
         courseId: true,
         termId: true,
         termKey: true,
+        status: true,
         sequence: true,
         notes: true,
       },

@@ -60,6 +60,7 @@ export const dashboardLayoutSchema = z.strictObject({
 export const requirementLayoutSchema = z.array(z.enum(["major", "general", "electives"])).max(3);
 export const termKeySchema = z.string().regex(/^(?:|(fall|winter|spring)-\d{4})$/)
   .refine((value) => value === value.trim(), "Terms must not contain surrounding whitespace.");
+export const plannedCourseStatusSchema = z.enum(["PLANNED", "IN_PROGRESS", "COMPLETED"]);
 
 // Calendar order within each year, independent of lexical season ordering.
 function termOrder(term: string) {
@@ -79,7 +80,11 @@ export const planWorkspaceSchema = z.strictObject({
   notes: z.string(),
   dashboardLayout: dashboardLayoutSchema.nullable(),
   requirementLayout: requirementLayoutSchema.optional(),
-  courses: z.array(z.strictObject({ courseId: uuidSchema, termKey: termKeySchema })).max(500),
+  courses: z.array(z.strictObject({
+    courseId: uuidSchema,
+    termKey: termKeySchema,
+    status: plannedCourseStatusSchema.optional(),
+  })).max(500),
 }).superRefine((value, context) => {
   const programIds = value.programs.map((program) => program.programId.toLowerCase());
   if (new Set(programIds).size !== programIds.length) {

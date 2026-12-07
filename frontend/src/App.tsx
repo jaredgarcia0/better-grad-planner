@@ -22,6 +22,7 @@ import { RequirementsPanel } from "./components/RequirementsPanel";
 import { SignIn } from "./components/SignIn";
 import { getTermLabel, listPlanTerms, plannerYears } from "./plannerTerms";
 import { Dashboard } from "./components/Dashboard";
+import type { CourseStatus } from "./courseStatus";
 import { normalizeDashboardLayout, type DashboardWidgetType } from "./dashboardLayout";
 import { usePlanWorkspace } from "./usePlanWorkspace";
 import "./workspace.css";
@@ -304,7 +305,7 @@ export default function App() {
           planned.id === course.id ? { ...planned, termId } : planned,
         );
       }
-      return [...current, { ...course, termId }];
+      return [...current, { ...course, termId, status: "PLANNED" }];
     });
     setCourseToPlace(null);
   }
@@ -319,6 +320,14 @@ export default function App() {
     updateActivePlanCourses((current) =>
       current.map((course) =>
         course.id === courseId ? { ...course, termId } : course,
+      ),
+    );
+  }
+
+  function changeCourseStatus(courseId: string, status: CourseStatus) {
+    updateActivePlanCourses((current) =>
+      current.map((course) =>
+        course.id === courseId ? { ...course, status } : course,
       ),
     );
   }
@@ -375,13 +384,13 @@ export default function App() {
               </select>
             </label>)}
           </section>}
-          <PlanBoard courses={activePlan.courses} onRemove={removeCourse} onMove={moveCourse} onPlace={placeCourse}
+          <PlanBoard courses={activePlan.courses} onRemove={removeCourse} onMove={moveCourse} onStatusChange={changeCourseStatus} onPlace={placeCourse}
             startTerm={activePlan.startTerm} endTerm={activePlan.endTerm} prerequisiteIssues={prerequisiteIssues}
             onShowPrerequisiteIssue={setIssueCourse} onShowCourseDetails={setPlannedCourseDetails} />
         </>;
       }
       case "course-search": return <CourseSearch plannedCourseIds={plannedCourseIds} onAdd={requestCoursePlacement} />;
-      case "requirements": return <RequirementsPanel programs={activePrograms} onPlanCourse={requestCoursePlacement} />;
+      case "requirements": return <RequirementsPanel programs={activePrograms} plannedCourses={activePlan.courses} onPlanCourse={requestCoursePlacement} />;
       case "notes": return <section className="dashboard-summary">
         <p className="eyebrow">YOUR REMINDERS</p><h2>Plan notes</h2>
         <p className="dashboard-note-preview">{activePlan.notes || "Keep reminders, advising decisions, and useful links with this plan."}</p>

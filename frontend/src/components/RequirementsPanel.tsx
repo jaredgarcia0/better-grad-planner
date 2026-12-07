@@ -6,7 +6,9 @@ import {
   Program,
   RequirementNode,
 } from "../api/client";
+import { getCourseStatusLabel, type CourseStatus } from "../courseStatus";
 import { CourseDetailsModal } from "./CourseDetailsModal";
+import type { PlannedCourse } from "./PlanBoard";
 import { PlanProgram } from "./PlanLibrary";
 
 type RequirementTab = {
@@ -19,6 +21,12 @@ type CourseSelection = {
   course: Course;
   creditsOverride?: number | null;
   minGrade?: string | null;
+};
+
+const statusDotClasses: Record<CourseStatus, string> = {
+  PLANNED: "planned",
+  IN_PROGRESS: "in-progress",
+  COMPLETED: "complete",
 };
 
 function roleLabel(role: PlanProgram["role"]) {
@@ -52,12 +60,14 @@ function startCourseDrag(event: DragEvent<HTMLElement>, course: Course) {
 
 function RequirementGroupView({
   group,
+  statusByCourseId,
   expandedGroupIds,
   onToggle,
   onSelectCourse,
   level = 0,
 }: {
   group: RequirementNode;
+  statusByCourseId: Map<string, CourseStatus>;
   expandedGroupIds: Set<string>;
   onToggle: (id: string) => void;
   onSelectCourse: (
@@ -101,36 +111,47 @@ function RequirementGroupView({
           {group.description && (
             <p className="requirement-group-description">{group.description}</p>
           )}
-          {group.courses.map(({ id, course, creditsOverride, minGrade }) => (
-            <div
-              className="requirement-item"
-              key={id}
-              draggable
-              role="button"
-              tabIndex={0}
-              aria-label={`View details for ${course.code}`}
-              onClick={() => onSelectCourse(course, creditsOverride, minGrade)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onSelectCourse(course, creditsOverride, minGrade);
-                }
-              }}
-              onDragStart={(event) => startCourseDrag(event, course)}
-            >
-              <span className="status-dot open" aria-label="Not yet planned" />
-              <div>
-                <strong>{course.code}</strong>
-                <span>{course.title}</span>
-                {minGrade && <small>Minimum grade: {minGrade}</small>}
+          {group.courses.map(({ id, course, creditsOverride, minGrade }) => {
+            const status = statusByCourseId.get(course.id);
+            const statusLabel = status
+              ? getCourseStatusLabel(status)
+              : "Not yet planned";
+            return (
+              <div
+                className="requirement-item"
+                key={id}
+                draggable
+                role="button"
+                tabIndex={0}
+                aria-label={`View details for ${course.code} (${statusLabel})`}
+                onClick={() => onSelectCourse(course, creditsOverride, minGrade)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onSelectCourse(course, creditsOverride, minGrade);
+                  }
+                }}
+                onDragStart={(event) => startCourseDrag(event, course)}
+              >
+                <span
+                  className={`status-dot ${status ? statusDotClasses[status] : "open"}`}
+                  title={statusLabel}
+                  aria-hidden="true"
+                />
+                <div>
+                  <strong>{course.code}</strong>
+                  <span>{course.title}</span>
+                  {minGrade && <small>Minimum grade: {minGrade}</small>}
+                </div>
+                <b>{creditsOverride ?? course.credits} cr</b>
               </div>
-              <b>{creditsOverride ?? course.credits} cr</b>
-            </div>
-          ))}
+            );
+          })}
           {group.children.map((child) => (
             <RequirementGroupView
               key={child.id}
               group={child}
+              statusByCourseId={statusByCourseId}
               expandedGroupIds={expandedGroupIds}
               onToggle={onToggle}
               onSelectCourse={onSelectCourse}
@@ -179,9 +200,11 @@ async function loadGeneralEducationRequirements(
 
 export function RequirementsPanel({
   programs,
+  plannedCourses,
   onPlanCourse,
 }: {
   programs: PlanProgram[];
+  plannedCourses: PlannedCourse[];
   onPlanCourse: (course: Course) => void;
 }) {
   const [programRequirements, setProgramRequirements] = useState<
@@ -259,6 +282,11 @@ export function RequirementsPanel({
     [activeRequirements],
   );
 
+  const statusByCourseId = useMemo(
+    () => new Map(plannedCourses.map(({ id, status }) => [id, status])),
+    [plannedCourses],
+  );
+
   function toggleGroup(id: string) {
     setExpandedGroupIds((current) => {
       const next = new Set(current);
@@ -325,6 +353,7 @@ export function RequirementsPanel({
               <RequirementGroupView
                 key={group.id}
                 group={group}
+                statusByCourseId={statusByCourseId}
                 expandedGroupIds={expandedGroupIds}
                 onToggle={toggleGroup}
                 onSelectCourse={(course, creditsOverride, minGrade) =>
