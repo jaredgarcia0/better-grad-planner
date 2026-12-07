@@ -10,6 +10,7 @@ import {
   listDegreePlans,
   listPlannedCourses,
   putPlanWorkspace,
+  patchRequirementSlot,
   previewAutoFill,
   updateDegreePlan,
   updatePlannedCourse,
@@ -26,6 +27,8 @@ import {
   listDegreePlansSchema,
   listPlannedCoursesSchema,
   planCourseParamsSchema,
+  requirementSlotMutationSchema,
+  requirementSlotParamsSchema,
   planIdParamsSchema,
   updateDegreePlanSchema,
   updatePlannedCourseSchema,
@@ -44,6 +47,11 @@ plansRouter.put(
 );
 plansRouter.post("/:id/auto-fill/preview", validate({ params: autoFillParamsSchema, body: autoFillRequestSchema }), previewAutoFill);
 plansRouter.post("/:id/auto-fill", validate({ params: autoFillParamsSchema, body: autoFillRequestSchema }), applyAutoFill);
+plansRouter.patch(
+  "/:planId/requirement-slots/:slotId",
+  validate({ params: requirementSlotParamsSchema, body: requirementSlotMutationSchema }),
+  patchRequirementSlot,
+);
 plansRouter.get(
   "/:planId/courses",
   validate({ params: planIdParamsSchema, query: listPlannedCoursesSchema }),

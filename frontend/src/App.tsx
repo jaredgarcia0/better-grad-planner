@@ -58,6 +58,7 @@ export default function App() {
   const [plannedCourseDetails, setPlannedCourseDetails] =
     useState<PlannedCourse | null>(null);
   const [autoFillOpen, setAutoFillOpen] = useState(false);
+  const [slotMutationLoading, setSlotMutationLoading] = useState(false);
 
   useEffect(() => {
     getCurrentUser()
@@ -331,36 +332,24 @@ export default function App() {
     );
   }
 
-  function updateRequirementSlot(slot: PlanRequirementSlot, update: Partial<PlanRequirementSlot>) {
+  async function updateRequirementSlot(slot: PlanRequirementSlot, mutation: { selectedCourseId: null; status: "OPEN" | "DISMISSED" }) {
     if (!activePlan) return;
-    void workspace.updatePlan(activePlan.id, (plan) => ({
-      ...plan,
-      requirementSlots: (plan.requirementSlots ?? []).map((current) =>
-        current.id === slot.id ? { ...current, ...update } : current,
-      ),
-    })).catch(() => undefined);
+    setSlotMutationLoading(true);
+    try {
+      await workspace.updateRequirementSlot(activePlan.id, slot.id, mutation);
+    } finally {
+      setSlotMutationLoading(false);
+    }
   }
 
-  function selectRequirementSlotCourse(slot: PlanRequirementSlot, candidate: Pick<RequirementCourseLink, "course" | "creditsOverride" | "minGrade">) {
+  async function selectRequirementSlotCourse(slot: PlanRequirementSlot, candidate: Pick<RequirementCourseLink, "course" | "creditsOverride" | "minGrade">) {
     if (!activePlan) return;
-    void workspace.updatePlan(activePlan.id, (plan) => {
-      const exists = plan.courses.some((course) => course.id === candidate.course.id);
-      return {
-        ...plan,
-        courses: exists
-          ? plan.courses
-          : [...plan.courses, { ...candidate.course, termId: slot.termKey || plan.startTerm || "" }],
-        requirementSlots: (plan.requirementSlots ?? []).map((current) => current.id === slot.id
-          ? {
-            ...current,
-            selectedCourseId: candidate.course.id,
-            selectedCourse: candidate.course,
-            courseLinks: [{ courseId: candidate.course.id, course: candidate.course }],
-            status: "SELECTED",
-          }
-          : current),
-      };
-    }).catch(() => undefined);
+    setSlotMutationLoading(true);
+    try {
+      await workspace.updateRequirementSlot(activePlan.id, slot.id, { selectedCourseId: candidate.course.id });
+    } finally {
+      setSlotMutationLoading(false);
+    }
   }
 
   async function handleSignOut() {
@@ -416,13 +405,9 @@ export default function App() {
       case "requirements": return <RequirementsPanel programs={activePrograms} onPlanCourse={requestCoursePlacement}
         canAutoFill={Boolean(user)} autoFill={autoFill} requirementSlots={activePlan.requirementSlots ?? []}
         onChooseSlot={() => undefined}
-        onClearSlot={(slot) => updateRequirementSlot(slot, {
-          selectedCourseId: null, selectedCourse: null, courseLinks: [], status: "OPEN",
-        })}
-        onDismissSlot={(slot) => updateRequirementSlot(slot, {
-          selectedCourseId: null, selectedCourse: null, courseLinks: [], status: "DISMISSED",
-        })}
-        onReopenSlot={(slot) => updateRequirementSlot(slot, { status: "OPEN" })}
+        onClearSlot={(slot) => { void updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" }); }}
+        onDismissSlot={(slot) => { void updateRequirementSlot(slot, { selectedCourseId: null, status: "DISMISSED" }); }}
+        onReopenSlot={(slot) => { void updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" }); }}
         autoFillLoading={autoFill.loading}
         onOpenAutoFill={() => { setAutoFillOpen(true); void autoFill.preview(); }} />;
       case "notes": return <section className="dashboard-summary">
@@ -627,8 +612,8 @@ export default function App() {
 
       {activePlan && <AutoFillModal open={autoFillOpen} onClose={() => setAutoFillOpen(false)}
         programs={activePrograms} autoFill={autoFill} slots={activePlan.requirementSlots ?? []}
-        onSelect={selectRequirementSlotCourse}
-        onDismiss={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, selectedCourse: null, courseLinks: [], status: "DISMISSED" })}
+        onSelect={selectRequirementSlotCourse} slotLoading={slotMutationLoading}
+        onDismiss={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, status: "DISMISSED" })}
         />}
 
       {courseToPlace && (

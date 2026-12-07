@@ -48,6 +48,11 @@ export const idParamsSchema = z.object({ id: uuidSchema });
 export const autoFillParamsSchema = z.object({ id: uuidSchema });
 export const autoFillRequestSchema = z.strictObject({});
 export const planIdParamsSchema = z.object({ planId: uuidSchema });
+export const requirementSlotParamsSchema = z.object({ planId: uuidSchema, slotId: uuidSchema });
+export const requirementSlotMutationSchema = z.union([
+  z.strictObject({ selectedCourseId: uuidSchema }),
+  z.strictObject({ selectedCourseId: z.null(), status: z.enum(["OPEN", "DISMISSED"]) }),
+]);
 export const planCourseParamsSchema = z.object({
   planId: uuidSchema,
   courseEntryId: uuidSchema,

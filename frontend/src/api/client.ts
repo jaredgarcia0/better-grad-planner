@@ -73,6 +73,13 @@ export type PlanRequirementSlot = {
   selectedCourse: Course | null;
   courseLinks: { courseId: string; course: Course }[];
 };
+export type RequirementSlotMutation =
+  | { selectedCourseId: string }
+  | { selectedCourseId: null; status: "OPEN" | "DISMISSED" };
+export type RequirementSlotMutationResult = {
+  slot: PlanRequirementSlot;
+  plannedCourse: { course: Course; termKey: string | null } | null;
+};
 export type AutoFillRequirementCourse = {
   course: Course;
   minGrade?: string | null;
@@ -317,6 +324,14 @@ export function applyCourseAutoFill(planId: string) {
   return apiRequest<{ data: DegreePlan; proposal: AutoFillProposal }>(`/api/plans/${planId}/auto-fill`, {
     method: "POST",
     body: JSON.stringify({}),
+  });
+}
+
+/** Changes one catalog requirement slot without rewriting the full plan workspace. */
+export function mutateRequirementSlot(planId: string, slotId: string, mutation: RequirementSlotMutation) {
+  return apiRequest<{ data: RequirementSlotMutationResult }>(`/api/plans/${planId}/requirement-slots/${slotId}`, {
+    method: "PATCH",
+    body: JSON.stringify(mutation),
   });
 }
 

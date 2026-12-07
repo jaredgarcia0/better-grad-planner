@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { applyCourseAutoFill, deleteDegreePlan, previewCourseAutoFill } from "./api/client";
+import { applyCourseAutoFill, deleteDegreePlan, mutateRequirementSlot, previewCourseAutoFill, type RequirementSlotMutation } from "./api/client";
 import type { GraduationPlan } from "./components/PlanLibrary";
 import { importedLocalPlanIds, loadLocalPlans, loadRemotePlans, markLocalPlanImported, saveLocalPlans, saveRemotePlan } from "./planRepository";
 
@@ -139,6 +139,24 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     });
   }
 
+  async function updateRequirementSlot(id: string, slotId: string, mutation: RequirementSlotMutation) {
+    if (!authenticated) throw new Error("Sign in to update catalog requirements.");
+    const result = await mutateRequirementSlot(id, slotId, mutation);
+    publish(plansRef.current.map((plan) => {
+      if (plan.id !== id) return plan;
+      const courses = result.data.plannedCourse && !plan.courses.some((course) => course.id === result.data.plannedCourse!.course.id)
+        ? [...plan.courses, { ...result.data.plannedCourse.course, termId: result.data.plannedCourse.termKey ?? "" }]
+        : plan.courses;
+      return {
+        ...plan,
+        courses,
+        requirementSlots: (plan.requirementSlots ?? []).map((slot) =>
+          slot.id === slotId ? result.data.slot : slot),
+      };
+    }));
+    return result.data;
+  }
+
   function deletePlan(id: string) {
     return enqueue(async () => {
       if (!workspaceId) return;
@@ -177,6 +195,6 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     localPlanCount: localCandidates.length,
     reload: () => setLoadAttempt((attempt) => attempt + 1),
     dismissSaveError: () => setSaveError(null),
-    savePlan, updatePlan, deletePlan, importLocalPlans, previewAutoFill, applyAutoFill,
+    savePlan, updatePlan, updateRequirementSlot, deletePlan, importLocalPlans, previewAutoFill, applyAutoFill,
   };
 }

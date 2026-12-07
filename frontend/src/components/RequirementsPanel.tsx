@@ -207,7 +207,7 @@ export function RequirementsPanel({
   programs,
   onPlanCourse,
   canAutoFill,
-  autoFill,
+  autoFill: rawAutoFill,
   requirementSlots,
   onClearSlot,
   onDismissSlot,
@@ -228,6 +228,9 @@ export function RequirementsPanel({
   autoFillLoading: boolean;
   onOpenAutoFill: () => void;
 }) {
+  // The two inline preview blocks below are intentionally disabled while the
+  // modal owns this UI. Keep their legacy markup type-safe until it is removed.
+  const autoFill = rawAutoFill as AutoFillControls & { proposal: AutoFillProposal };
   const [programRequirements, setProgramRequirements] = useState<
     ProgramRequirements[]
   >([]);
@@ -334,7 +337,7 @@ export function RequirementsPanel({
         {!canAutoFill && <p className="muted">Sign in to auto-fill from the catalog.</p>}
       </div>
       {autoFill.error && <p className="error-message" role="alert">{autoFill.error}</p>}
-      {false && autoFill.proposal && (
+      {autoFill.proposal ? false ? (
         <section className="auto-fill-preview" aria-live="polite">
           <div className="auto-fill-preview__heading">
             <div>
@@ -344,21 +347,21 @@ export function RequirementsPanel({
             <button className="text-button" type="button" onClick={autoFill.dismiss}>Dismiss</button>
           </div>
           <p>
-            {autoFill.proposal.requiredCourses.length} required course{autoFill.proposal.requiredCourses.length === 1 ? "" : "s"} to add, {autoFill.proposal.slots.length} choice slot{autoFill.proposal.slots.length === 1 ? "" : "s"} to create.
+            {autoFill.proposal!.requiredCourses.length} required course{autoFill.proposal!.requiredCourses.length === 1 ? "" : "s"} to add, {autoFill.proposal!.slots.length} choice slot{autoFill.proposal!.slots.length === 1 ? "" : "s"} to create.
           </p>
-          {autoFill.proposal.requiredCourses.length > 0 && <details>
-            <summary>Will add ({autoFill.proposal.requiredCourses.length})</summary>
+          {autoFill.proposal!.requiredCourses.length > 0 && <details>
+            <summary>Will add ({autoFill.proposal!.requiredCourses.length})</summary>
             <ul>{autoFill.proposal.requiredCourses.map(({ course }) => <li key={course.id}>{course.code} — {course.title}</li>)}</ul>
           </details>}
-          {autoFill.proposal.slots.length > 0 && <details>
-            <summary>Needs your choice ({autoFill.proposal.slots.length})</summary>
+          {autoFill.proposal!.slots.length > 0 && <details>
+            <summary>Needs your choice ({autoFill.proposal!.slots.length})</summary>
             <ul>{autoFill.proposal.slots.map((slot) => <li key={`${slot.requirementId}:${slot.sequence}`}>
               {slot.requirementName} ({slot.candidates.length} eligible course{slot.candidates.length === 1 ? "" : "s"})
             </li>)}</ul>
           </details>}
-          {autoFill.proposal.existingCourseIds.length > 0 && <p className="muted">Already in your plan: {autoFill.proposal.existingCourseIds.length} course{autoFill.proposal.existingCourseIds.length === 1 ? "" : "s"}.</p>}
-          {autoFill.proposal.unresolved.length > 0 && <details open>
-            <summary>Warnings ({autoFill.proposal.unresolved.length})</summary>
+          {autoFill.proposal!.existingCourseIds.length > 0 && <p className="muted">Already in your plan: {autoFill.proposal!.existingCourseIds.length} course{autoFill.proposal!.existingCourseIds.length === 1 ? "" : "s"}.</p>}
+          {autoFill.proposal!.unresolved.length > 0 && <details open>
+            <summary>Warnings ({autoFill.proposal!.unresolved.length})</summary>
             <ul>{autoFill.proposal.unresolved.map((issue, index) => <li key={`${issue.code}:${issue.requirementId ?? index}`}>{issue.message}</li>)}</ul>
           </details>}
           {!autoFill.applied && <div className="auto-fill-preview__actions">
@@ -368,8 +371,8 @@ export function RequirementsPanel({
             </button>
           </div>}
         </section>
-      )}
-      {false && autoFill.proposal && requirementSlots.length > 0 && (
+      ) : null : null}
+      {autoFill.proposal ? false && requirementSlots.length > 0 ? (
         <section className="requirement-slots" aria-labelledby="requirement-slots-title">
           <div className="requirement-slots__heading">
             <div>
@@ -416,7 +419,7 @@ export function RequirementsPanel({
             );
           })}
         </section>
-      )}
+      ) : null : null}
       {tabs.length > 0 && (
         <div
           className="program-tabs"

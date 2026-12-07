@@ -208,12 +208,32 @@
   border-color: var(--bd-167d9a);
 }
 .requirement-choice-list small { color: var(--fg-586577); white-space: nowrap; }
+.requirement-category-choice > span {
+  display: grid;
+  gap: 0.15rem;
+}
+.requirement-category-choice > span small {
+  white-space: normal;
+}
+.requirement-choice-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  margin: 0.75rem 0 0;
+  color: var(--fg-586577);
+  font-size: 0.9rem;
+}
+.requirement-choice-breadcrumb .text-button {
+  color: inherit;
+  font-size: inherit;
+}
 .requirement-slot__dismiss { margin-top: 0.75rem; }
 .auto-fill-modal-overlay {
   z-index: 50;
   background: rgba(16, 42, 67, 0.58);
 }
 .placement-dialog.auto-fill-modal {
+  position: relative;
   width: min(64rem, calc(100vw - 3rem));
   max-width: none;
   max-height: min(46rem, calc(100vh - 3rem));
@@ -225,6 +245,32 @@
 .auto-fill-modal details ul { margin: 0.5rem 0 0; padding-left: 1.25rem; }
 .auto-fill-modal__slots { margin-top: 1.25rem; }
 .auto-fill-modal__slots h3 { margin: 0 0 0.75rem; }
+.slot-mutation-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.slot-mutation-overlay {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.6rem;
+  padding: 2rem;
+  text-align: center;
+  color: var(--fg-102a43);
+  background: color-mix(in srgb, var(--bg-ffffff) 88%, transparent);
+  border-radius: inherit;
+  cursor: wait;
+}
+.slot-mutation-overlay .slot-spinner { width: 1.5rem; height: 1.5rem; }
+.slot-spinner {
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid var(--bd-cbd5e1);
+  border-top-color: var(--bd-167d9a);
+  border-radius: 50%;
+  animation: slot-spin 0.8s linear infinite;
+}
+@keyframes slot-spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 700px) {
   .workspace-banner {
