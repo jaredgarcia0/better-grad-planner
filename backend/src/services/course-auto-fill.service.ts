@@ -101,6 +101,7 @@ export type UnresolvedRequirement = {
     | "DUPLICATE_REQUIREMENT"
     | "CYCLIC_REQUIREMENT_TREE"
     | "INVALID_CARDINALITY"
+    | "INSUFFICIENT_CREDIT_CAPACITY"
     | "NO_ELIGIBLE_CANDIDATES"
     | "INACTIVE_REQUIRED_COURSE"
     | "ITEM_LIMIT_EXCEEDED"
@@ -190,7 +191,7 @@ export function resolveCourseAutoFill(input: AutoFillResolverInput): AutoFillPro
   }
 
   const seenRequirementIds = new Set<string>();
-  const resolveNode = (node: RequirementNode, ancestors: ReadonlySet<string>) => {
+  const resolveNode = (node: RequirementNode, ancestors: ReadonlySet<string>, requiredPath = true) => {
     const requirementKey = key(node.id);
     if (ancestors.has(requirementKey)) {
       unresolved.push({ code: "CYCLIC_REQUIREMENT_TREE", requirementId: node.id, programId: node.programId,
@@ -206,7 +207,7 @@ export function resolveCourseAutoFill(input: AutoFillResolverInput): AutoFillPro
     const nextAncestors = new Set(ancestors);
     nextAncestors.add(requirementKey);
 
-    if (node.operator === "ALL") {
+    if (node.operator === "ALL" && requiredPath) {
       for (const link of node.courses) {
         if (link.course.active === false) {
           unresolved.push({ code: "INACTIVE_REQUIRED_COURSE", requirementId: node.id, programId: node.programId,
@@ -222,14 +223,30 @@ export function resolveCourseAutoFill(input: AutoFillResolverInput): AutoFillPro
         if (proposed) proposed.requirementIds.push(node.id);
         else requiredByCourseId.set(courseKey, { course: link.course, requirementIds: [node.id] });
       }
-    } else {
-      const requiredCount = node.minCourses ?? 1;
+    } else if (node.operator === "ANY") {
+      const candidates = descendantCandidates(node);
+      let requiredCount = node.minCourses ?? 1;
+      if (node.minCredits != null && candidates.length) {
+        const capacities = candidates
+          .map((candidate) => candidate.creditsOverride ?? candidate.course.credits)
+          .filter((credits) => Number.isFinite(credits) && credits > 0)
+          .sort((left, right) => right - left);
+        let capacity = 0;
+        const creditCount = capacities.findIndex((credits) => {
+          capacity += credits;
+          return capacity >= node.minCredits!;
+        }) + 1;
+        if (creditCount > 0) requiredCount = Math.max(requiredCount, creditCount);
+        else unresolved.push({
+          code: "INSUFFICIENT_CREDIT_CAPACITY", requirementId: node.id, programId: node.programId,
+          message: `Choice requirement â€œ${node.name}â€ does not expose enough catalog credit capacity to prove its ${node.minCredits}-credit minimum.`,
+        });
+      }
       if (!Number.isInteger(requiredCount) || requiredCount < 1
         || (node.maxCourses !== null && node.maxCourses !== undefined && requiredCount > node.maxCourses)) {
         unresolved.push({ code: "INVALID_CARDINALITY", requirementId: node.id, programId: node.programId,
           message: `Choice requirement “${node.name}” has an invalid course count.` });
       } else {
-        const candidates = descendantCandidates(node);
         if (!candidates.length) {
           unresolved.push({ code: "NO_ELIGIBLE_CANDIDATES", requirementId: node.id, programId: node.programId,
             message: `Choice requirement “${node.name}” has no active eligible courses.` });
@@ -237,7 +254,34 @@ export function resolveCourseAutoFill(input: AutoFillResolverInput): AutoFillPro
           const candidateIds = new Set(candidates.map((candidate) => key(candidate.course.id)));
           const alreadyPlanned = [...existingCourses].filter((courseId) => candidateIds.has(courseId));
           alreadyPlanned.forEach((courseId) => matchedExistingCourseIds.add(courseId));
-          const missingChoices = Math.max(0, requiredCount - alreadyPlanned.length);
+          let missingChoices = Math.max(0, (node.minCourses ?? 1) - alreadyPlanned.length);
+          if (node.minCredits != null) {
+            const candidatesById = new Map(candidates.map((candidate) => [key(candidate.course.id), candidate]));
+            const existingCredits = alreadyPlanned.reduce((sum, courseId) => {
+              const candidate = candidatesById.get(courseId);
+              return sum + (candidate ? candidate.creditsOverride ?? candidate.course.credits : 0);
+            }, 0);
+            let remainingCredits = Math.max(0, node.minCredits - existingCredits);
+            let creditChoices = 0;
+            const remainingCapacities = candidates
+              .filter((candidate) => !existingCourses.has(key(candidate.course.id)))
+              .map((candidate) => candidate.creditsOverride ?? candidate.course.credits)
+              .sort((left, right) => right - left);
+            for (const credits of remainingCapacities) {
+              if (remainingCredits <= 0) break;
+              remainingCredits -= credits;
+              creditChoices++;
+            }
+            if (remainingCredits > 0) {
+              if (!unresolved.some((issue) => issue.code === "INSUFFICIENT_CREDIT_CAPACITY" && issue.requirementId === node.id)) {
+                unresolved.push({
+                  code: "INSUFFICIENT_CREDIT_CAPACITY", requirementId: node.id, programId: node.programId,
+                  message: `Choice requirement â€œ${node.name}â€ cannot reach its ${node.minCredits}-credit minimum with the remaining catalog choices.`,
+                });
+              }
+            } else missingChoices = Math.max(missingChoices, creditChoices);
+          }
+          requiredCount = Math.max(requiredCount, alreadyPlanned.length + missingChoices);
           const existingSlots = existingSlotsByRequirement.get(requirementKey) ?? [];
           const retainedSlots = existingSlots.filter((slot) =>
             slot.status === "OPEN" || slot.status === "DISMISSED" ||
@@ -265,7 +309,15 @@ export function resolveCourseAutoFill(input: AutoFillResolverInput): AutoFillPro
       }
     }
 
-    for (const child of node.children) resolveNode(child, nextAncestors);
+    for (const child of node.children) {
+      // ALL descendants inherit whether their branch is mandatory. An ALL
+      // branch directly under ANY is an atomic alternative, not a set of
+      // courses to add before the student chooses it. Nested ANY groups retain
+      // their own independently persisted cardinality when their parent path
+      // is required.
+      const childRequiredPath = node.operator === "ALL" ? requiredPath : child.operator === "ANY";
+      resolveNode(child, nextAncestors, childRequiredPath);
+    }
   };
 
   for (const programId of selectedProgramIds) {
@@ -276,7 +328,7 @@ export function resolveCourseAutoFill(input: AutoFillResolverInput): AutoFillPro
         message: "No requirement tree is available for a selected program." });
       continue;
     }
-    for (const root of roots) resolveNode(root, new Set());
+    for (const root of roots) resolveNode(root, new Set(), true);
   }
 
   const requiredCourses = [...requiredByCourseId.values()];

@@ -127,6 +127,16 @@ range. Auto-fill preserves existing placements, caps each term at 18 credits,
 and reports prerequisite or capacity conflicts rather than silently overfilling
 or moving existing work.
 
+`PATCH /api/plans/:planId/requirement-slots/:slotId` resolves or reopens a
+persisted choice. Send `{ "selectedCourseId": "..." }` for a single course or
+`{ "selectedCourseIds": ["...", "..."], "selectedRequirementId": "..." }`
+when one choice selects a nested `ALL` bundle. Bundle selection is atomic: every course is eligibility-checked,
+scheduled, deduplicated in the plan, and retained in the slot's coverage links.
+Send `{ "selectedCourseId": null, "status": "OPEN" }` to clear/reopen the
+choice or use `"DISMISSED"` to mark it as handled elsewhere. The server rejects
+duplicate courses within sibling slots and enforces the requirement's maximum
+course and credit bounds.
+
 ### Dashboard layouts
 
 Plan POST/PATCH also accept optional `requirementLayout` (the existing array of

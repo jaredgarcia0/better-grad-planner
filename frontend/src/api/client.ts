@@ -76,10 +76,13 @@ export type PlanRequirementSlot = {
 };
 export type RequirementSlotMutation =
   | { selectedCourseId: string }
+  | { selectedCourseIds: string[]; selectedRequirementId?: string }
   | { selectedCourseId: null; status: "OPEN" | "DISMISSED" };
 export type RequirementSlotMutationResult = {
   slot: PlanRequirementSlot;
   plannedCourse: { course: Course; termKey: string | null } | null;
+  plannedCourses?: { course: Course; termKey: string | null; status?: CourseStatus }[];
+  requirementSlots?: PlanRequirementSlot[];
 };
 export type AutoFillRequirementCourse = {
   course: Course;

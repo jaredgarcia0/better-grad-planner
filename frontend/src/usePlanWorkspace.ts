@@ -146,17 +146,21 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     const result = await mutateRequirementSlot(id, slotId, mutation);
     publish(plansRef.current.map((plan) => {
       if (plan.id !== id) return plan;
-      const courses = result.data.plannedCourse && !plan.courses.some((course) => course.id === result.data.plannedCourse!.course.id)
-        ? [...plan.courses, {
-          ...result.data.plannedCourse.course,
-          termId: result.data.plannedCourse.termKey ?? "",
-          status: normalizeCourseStatus(result.data.plannedCourse.status),
-        }]
-        : plan.courses;
+      const returnedCourses = result.data.plannedCourses ?? (result.data.plannedCourse ? [result.data.plannedCourse] : []);
+      const courses = [...plan.courses];
+      for (const planned of returnedCourses) {
+        if (!courses.some((course) => course.id === planned.course.id)) {
+          courses.push({
+            ...planned.course,
+            termId: planned.termKey ?? "",
+            status: normalizeCourseStatus("status" in planned ? planned.status : undefined),
+          });
+        }
+      }
       return {
         ...plan,
         courses,
-        requirementSlots: (plan.requirementSlots ?? []).map((slot) =>
+        requirementSlots: result.data.requirementSlots ?? (plan.requirementSlots ?? []).map((slot) =>
           slot.id === slotId ? result.data.slot : slot),
       };
     }));

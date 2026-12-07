@@ -64,6 +64,34 @@ describe("resolveCourseAutoFill", () => {
     expect(proposal.slots[0]!.candidates.map((candidate) => candidate.course.id)).toEqual([ids.a, ids.b, ids.c]);
   });
 
+  it("creates enough slots to make a known minimum-credit requirement achievable", () => {
+    const proposal = resolveCourseAutoFill(input([
+      node({ id: ids.any, name: "Credit electives", operator: "ANY", minCredits: 8,
+        courses: [
+          { course: { ...course(ids.a, "A"), credits: 4 } },
+          { course: { ...course(ids.b, "B"), credits: 3 } },
+          { course: { ...course(ids.c, "C"), credits: 3 } },
+        ] }),
+    ]));
+
+    expect(proposal.slots).toHaveLength(3);
+    expect(proposal.slots[0]).toMatchObject({ requiredCount: 3, minCredits: 8 });
+  });
+
+  it("uses the actual credits of an existing low-credit choice when calculating remaining slots", () => {
+    const proposal = resolveCourseAutoFill(input([
+      node({ id: ids.any, name: "Credit electives", operator: "ANY", minCredits: 8,
+        courses: [
+          { course: { ...course(ids.a, "A"), credits: 1 } },
+          { course: { ...course(ids.b, "B"), credits: 4 } },
+          { course: { ...course(ids.c, "C"), credits: 4 } },
+        ] }),
+    ], { existingCourseIds: [ids.a] }));
+
+    expect(proposal.slots).toHaveLength(2);
+    expect(proposal.existingCourseIds).toEqual([ids.a]);
+  });
+
   it("evaluates nested ANY groups independently", () => {
     const proposal = resolveCourseAutoFill(input([
       node({ id: ids.any, operator: "ANY", minCourses: 2, courses: [{ course: course(ids.a, "A") }], children: [
@@ -74,6 +102,21 @@ describe("resolveCourseAutoFill", () => {
 
     expect(proposal.slots.filter((slot) => slot.requirementId === ids.any)).toHaveLength(2);
     expect(proposal.slots.filter((slot) => slot.requirementId === ids.nested)).toHaveLength(2);
+  });
+
+  it("keeps an ALL branch under ANY as a student-selected bundle", () => {
+    const proposal = resolveCourseAutoFill(input([
+      node({ id: ids.any, operator: "ANY", children: [
+        node({ id: ids.nested, operator: "ALL", courses: [
+          { course: course(ids.a, "A") },
+          { course: course(ids.b, "B") },
+        ] }),
+      ] }),
+    ]));
+
+    expect(proposal.requiredCourses).toEqual([]);
+    expect(proposal.slots).toHaveLength(1);
+    expect(proposal.slots[0]!.candidates.map((candidate) => candidate.course.id)).toEqual([ids.a, ids.b]);
   });
 
   it("uses an existing planned candidate and existing open slot to make reruns idempotent", () => {

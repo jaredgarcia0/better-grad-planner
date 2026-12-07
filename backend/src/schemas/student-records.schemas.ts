@@ -51,6 +51,10 @@ export const planIdParamsSchema = z.object({ planId: uuidSchema });
 export const requirementSlotParamsSchema = z.object({ planId: uuidSchema, slotId: uuidSchema });
 export const requirementSlotMutationSchema = z.union([
   z.strictObject({ selectedCourseId: uuidSchema }),
+  z.strictObject({
+    selectedCourseIds: z.array(uuidSchema).min(1).max(100),
+    selectedRequirementId: uuidSchema.optional(),
+  }),
   z.strictObject({ selectedCourseId: z.null(), status: z.enum(["OPEN", "DISMISSED"]) }),
 ]);
 export const planCourseParamsSchema = z.object({

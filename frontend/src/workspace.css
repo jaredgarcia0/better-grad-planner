@@ -207,6 +207,15 @@
 .requirement-choice-list button:focus-visible {
   border-color: var(--bd-167d9a);
 }
+.requirement-choice-list button.is-selected {
+  border-color: var(--bd-167d9a);
+  background: color-mix(in srgb, var(--bd-167d9a) 14%, var(--bg-ffffff));
+  box-shadow: inset 0 0 0 1px var(--bd-167d9a);
+}
+.requirement-choice-list button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 .requirement-choice-list small { color: var(--fg-586577); white-space: nowrap; }
 .requirement-category-choice > span {
   display: grid;
@@ -245,6 +254,27 @@
 .auto-fill-modal details ul { margin: 0.5rem 0 0; padding-left: 1.25rem; }
 .auto-fill-modal__slots { margin-top: 1.25rem; }
 .auto-fill-modal__slots h3 { margin: 0 0 0.75rem; }
+.requirement-slot-group {
+  margin-top: 0.9rem;
+  padding: 1rem;
+  border: 1px solid var(--bd-cbd5e1);
+  border-radius: 12px;
+  background: var(--bg-f0f5fa);
+}
+.requirement-slot-group > .requirement-slot__summary > div {
+  display: grid;
+  gap: 0.2rem;
+}
+.requirement-rule { margin: 0.5rem 0 0; }
+.requirement-selection-summary {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border-left: 4px solid var(--bd-167d9a);
+  background: var(--bg-f0f5fa);
+}
+.requirement-selection-summary span { color: var(--fg-586577); }
 .slot-mutation-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .slot-mutation-overlay {
   position: absolute;

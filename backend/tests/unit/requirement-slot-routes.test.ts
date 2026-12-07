@@ -76,6 +76,47 @@ describe("requirement-slot mutation route", () => {
     expect(response.body.data.slot).toMatchObject({ id: slotId, status: "SELECTED", selectedCourseId: testIds.course });
   });
 
+  it("selects an eligible nested ALL bundle atomically and retains every coverage link", async () => {
+    const nestedChoiceId = "55555555-5555-4555-8555-555555555557";
+    const thirdCourseId = "33333333-3333-4333-8333-333333333335";
+    prismaMocks.requirementGroup.findMany.mockResolvedValue([
+      { id: testIds.requirement, parentId: null, operator: "ANY", minCourses: 1, maxCourses: null, minCredits: null, maxCredits: null, courses: [] },
+      { id: testIds.childRequirement, parentId: testIds.requirement, operator: "ALL", minCourses: null, maxCourses: null, minCredits: null, maxCredits: null, courses: [
+        { courseId: testIds.course, creditsOverride: null, course: courseFixture() },
+        { courseId: testIds.secondCourse, creditsOverride: null, course: courseFixture({ id: testIds.secondCourse, code: "CS 201" }) },
+      ] },
+      { id: nestedChoiceId, parentId: testIds.childRequirement, operator: "ANY", minCourses: 1, maxCourses: null, minCredits: null, maxCredits: null, courses: [
+        { courseId: thirdCourseId, creditsOverride: null, course: courseFixture({ id: thirdCourseId, code: "CS 301" }) },
+      ] },
+    ]);
+    prismaMocks.plannedCourse.create
+      .mockResolvedValueOnce({ id: "first", planId, courseId: testIds.course, termKey: "fall-2026", sequence: 0, notes: null, course: courseFixture() })
+      .mockResolvedValueOnce({ id: "second", planId, courseId: testIds.secondCourse, termKey: "fall-2026", sequence: 1, notes: null, course: courseFixture({ id: testIds.secondCourse, code: "CS 201" }) });
+
+    const response = await request(app)
+      .patch(`/api/plans/${planId}/requirement-slots/${slotId}`)
+      .set("Cookie", cookie)
+      .send({
+        selectedCourseIds: [testIds.course, testIds.secondCourse],
+        selectedRequirementId: testIds.childRequirement,
+      });
+
+    expect(response.status).toBe(200);
+    expect(prismaMocks.plannedCourse.create).toHaveBeenCalledTimes(2);
+    expect(prismaMocks.planRequirementSlotCourse.createMany).toHaveBeenCalledWith({
+      data: [
+        { slotId, courseId: testIds.course },
+        { slotId, courseId: testIds.secondCourse },
+      ],
+      skipDuplicates: true,
+    });
+    expect(response.body.data.plannedCourses).toHaveLength(2);
+    expect(prismaMocks.planRequirementSlot.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ planId, requirementId: nestedChoiceId, sequence: 0, status: "OPEN" })],
+      skipDuplicates: true,
+    });
+  });
+
   it("uses the plan's term range when the catalog has no academic terms", async () => {
     prismaMocks.academicTerm.findMany.mockResolvedValue([]);
 

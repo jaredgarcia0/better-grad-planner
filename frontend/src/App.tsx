@@ -343,11 +343,14 @@ export default function App() {
     }
   }
 
-  async function selectRequirementSlotCourse(slot: PlanRequirementSlot, candidate: Pick<RequirementCourseLink, "course" | "creditsOverride" | "minGrade">) {
+  async function selectRequirementSlotCourses(slot: PlanRequirementSlot, candidates: Pick<RequirementCourseLink, "course" | "creditsOverride" | "minGrade">[], selectedRequirementId?: string) {
     if (!activePlan) return;
     setSlotMutationLoading(true);
     try {
-      await workspace.updateRequirementSlot(activePlan.id, slot.id, { selectedCourseId: candidate.course.id });
+      await workspace.updateRequirementSlot(activePlan.id, slot.id, {
+        selectedCourseIds: candidates.map((candidate) => candidate.course.id),
+        ...(selectedRequirementId ? { selectedRequirementId } : {}),
+      });
     } finally {
       setSlotMutationLoading(false);
     }
@@ -419,13 +422,8 @@ export default function App() {
         </>;
       }
       case "course-search": return <CourseSearch plannedCourseIds={plannedCourseIds} onAdd={requestCoursePlacement} />;
-      case "requirements": return <RequirementsPanel programs={activePrograms} onPlanCourse={requestCoursePlacement}
       case "requirements": return <RequirementsPanel programs={activePrograms} plannedCourses={activePlan.courses} onPlanCourse={requestCoursePlacement}
-        canAutoFill={Boolean(user)} autoFill={autoFill} requirementSlots={activePlan.requirementSlots ?? []}
-        onChooseSlot={() => undefined}
-        onClearSlot={(slot) => { void updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" }); }}
-        onDismissSlot={(slot) => { void updateRequirementSlot(slot, { selectedCourseId: null, status: "DISMISSED" }); }}
-        onReopenSlot={(slot) => { void updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" }); }}
+        canAutoFill={Boolean(user)} autoFill={autoFill}
         autoFillLoading={autoFill.loading}
         onOpenAutoFill={() => { setAutoFillOpen(true); void autoFill.preview(); }} />;
       case "notes": return <section className="dashboard-summary">
@@ -630,8 +628,10 @@ export default function App() {
 
       {activePlan && <AutoFillModal open={autoFillOpen} onClose={() => setAutoFillOpen(false)}
         programs={activePrograms} autoFill={autoFill} slots={activePlan.requirementSlots ?? []}
-        onSelect={selectRequirementSlotCourse} slotLoading={slotMutationLoading}
+        onSelect={selectRequirementSlotCourses} slotLoading={slotMutationLoading}
+        onClear={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" })}
         onDismiss={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, status: "DISMISSED" })}
+        onReopen={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" })}
         />}
 
       {courseToPlace && (

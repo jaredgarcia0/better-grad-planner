@@ -1,9 +1,18 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import type { AutoFillProposal, PlanRequirementSlot, RequirementCourseLink, RequirementNode } from "../api/client";
+import type { AutoFillProposal, PlanRequirementSlot, RequirementNode } from "../api/client";
 import { getMajorGeneralEducation, getProgramRequirementTree } from "../api/client";
+import {
+  constraintSummary,
+  descendantCandidates,
+  effectiveCredits,
+  findRequirement,
+  findRequirementPath,
+  requiredCandidatesFor,
+  requirementProgress,
+  type SlotCandidate,
+} from "../requirementSelection";
 import type { PlanProgram } from "./PlanLibrary";
 
-type SlotCandidate = Pick<RequirementCourseLink, "course" | "creditsOverride" | "minGrade">;
 type Controls = {
   proposal: AutoFillProposal | null;
   loading: boolean;
@@ -14,76 +23,72 @@ type Controls = {
   dismiss: () => void;
 };
 
-function findRequirement(groups: readonly RequirementNode[], id: string): RequirementNode | null {
-  for (const group of groups) {
-    if (group.id === id) return group;
-    const child = findRequirement(group.children, id);
-    if (child) return child;
-  }
-  return null;
-}
-
-function findRequirementPath(group: RequirementNode, id: string): RequirementNode[] | null {
-  if (group.id === id) return [group];
-  for (const child of group.children) {
-    const path = findRequirementPath(child, id);
-    if (path) return [group, ...path];
-  }
-  return null;
-}
-
 function groupCourseCount(group: RequirementNode): number {
-  return group.courses.length + group.children.reduce((count, child) => count + groupCourseCount(child), 0);
+  return descendantCandidates(group).length;
 }
 
 function groupSummary(group: RequirementNode): string {
-  const requirements: string[] = [];
-  if (group.minCourses) requirements.push(`${group.minCourses} course${group.minCourses === 1 ? "" : "s"} required`);
-  if (group.minCredits) requirements.push(`${group.minCredits} credits required`);
-  return requirements.join(" · ") || `${groupCourseCount(group)} eligible course${groupCourseCount(group) === 1 ? "" : "s"}`;
+  const count = groupCourseCount(group);
+  return `${constraintSummary(group)} · ${count} eligible course${count === 1 ? "" : "s"}`;
 }
 
-/** An ALL group commits each of its direct courses and any nested ALL branch. */
-function requiredCandidatesFor(group: RequirementNode): SlotCandidate[] {
-  const candidates = [
-    ...group.courses,
-    ...group.children
-      .filter((child) => child.operator === "ALL")
-      .flatMap(requiredCandidatesFor),
-  ];
-  return [...new Map(candidates.map((candidate) => [candidate.course.id, candidate])).values()];
+function statusLabel(slot: PlanRequirementSlot) {
+  return slot.status === "SELECTED" ? "Selected" : slot.status === "DISMISSED" ? "Handled elsewhere" : "Needs a choice";
 }
 
-export function AutoFillModal({ open, onClose, programs, autoFill, slots, onSelect, onDismiss, slotLoading }: {
+export function AutoFillModal({
+  open,
+  onClose,
+  programs,
+  autoFill,
+  slots,
+  onSelect,
+  onClear,
+  onDismiss,
+  onReopen,
+  slotLoading,
+}: {
   open: boolean;
   onClose: () => void;
   programs: PlanProgram[];
   autoFill: Controls;
   slots: PlanRequirementSlot[];
-  onSelect: (slot: PlanRequirementSlot, candidate: SlotCandidate) => Promise<void>;
+  onSelect: (slot: PlanRequirementSlot, candidates: SlotCandidate[], selectedRequirementId?: string) => Promise<void>;
+  onClear: (slot: PlanRequirementSlot) => Promise<void>;
   onDismiss: (slot: PlanRequirementSlot) => Promise<void>;
+  onReopen: (slot: PlanRequirementSlot) => Promise<void>;
   slotLoading: boolean;
 }) {
   const titleId = useId();
   const [groups, setGroups] = useState<RequirementNode[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
   const [choice, setChoice] = useState<PlanRequirementSlot | null>(null);
   const [choiceGroupId, setChoiceGroupId] = useState<string | null>(null);
+  const [draftCourseIds, setDraftCourseIds] = useState<Set<string>>(new Set());
+  const [draftBranchId, setDraftBranchId] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
   const major = programs.find((program) => program.role === "MAJOR");
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setLoadingGroups(true);
+    setGroupError(null);
     Promise.all(programs.map(async ({ program }) => (await getProgramRequirementTree(program.id)).data))
       .then(async (trees) => {
         if (major) {
           try {
             const ge = await getMajorGeneralEducation(major.program.id);
             trees.push((await getProgramRequirementTree(ge.data.id)).data);
-          } catch { /* A major without a GE mapping is valid. */ }
+          } catch {
+            // A major without a catalog GE mapping is valid.
+          }
         }
         if (!cancelled) setGroups(trees.flat());
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setGroupError(error instanceof Error ? error.message : "Eligible requirements could not be loaded.");
       })
       .finally(() => { if (!cancelled) setLoadingGroups(false); });
     return () => { cancelled = true; };
@@ -93,41 +98,102 @@ export function AutoFillModal({ open, onClose, programs, autoFill, slots, onSele
     if (!open) {
       setChoice(null);
       setChoiceGroupId(null);
+      setDraftCourseIds(new Set());
+      setDraftBranchId(null);
+      setMutationError(null);
     }
   }, [open]);
 
-  const choiceRoot = useMemo(
-    () => choice ? findRequirement(groups, choice.requirementId) : null,
-    [choice, groups],
-  );
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || slotLoading) return;
+      if (choice) {
+        setChoice(null);
+        setChoiceGroupId(null);
+        setDraftCourseIds(new Set());
+        setDraftBranchId(null);
+      } else {
+        autoFill.dismiss();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, choice, slotLoading, autoFill, onClose]);
+
+  const choiceRoot = useMemo(() => choice ? findRequirement(groups, choice.requirementId) : null, [choice, groups]);
   const choicePath = useMemo(
     () => choiceRoot && choiceGroupId ? findRequirementPath(choiceRoot, choiceGroupId) : choiceRoot ? [choiceRoot] : [],
     [choiceRoot, choiceGroupId],
   );
   const activeChoiceGroup = choicePath?.at(-1) ?? null;
-  const hasNestedChoiceGroups = Boolean(choiceRoot?.children.length);
+  const candidatesById = useMemo(
+    () => new Map((choiceRoot ? descendantCandidates(choiceRoot) : []).map((candidate) => [candidate.course.id, candidate])),
+    [choiceRoot],
+  );
+  const usedCourseIds = useMemo(() => new Set(slots
+    .filter((slot) => slot.requirementId === choice?.requirementId && slot.id !== choice?.id)
+    .flatMap((slot) => slot.courseLinks.map((link) => link.courseId))), [slots, choice]);
+  const draftCandidates = [...draftCourseIds].map((id) => candidatesById.get(id)).filter((candidate): candidate is SlotCandidate => Boolean(candidate));
+  const draftCredits = draftCandidates.reduce((sum, candidate) => sum + effectiveCredits(candidate), 0);
+  const siblingSelectedCount = usedCourseIds.size;
+  const existingProgress = choiceRoot ? requirementProgress(choiceRoot, slots.filter((slot) => slot.id !== choice?.id)) : null;
+  const violatesMaxCourses = choiceRoot?.maxCourses != null && siblingSelectedCount + draftCandidates.length > choiceRoot.maxCourses;
+  const violatesMaxCredits = choiceRoot?.maxCredits != null && (existingProgress?.selectedCredits ?? 0) + draftCredits > choiceRoot.maxCredits;
+
   if (!open) return null;
   const close = () => {
     if (slotLoading) return;
     autoFill.dismiss();
     onClose();
   };
-  const courseCount = autoFill.appliedCounts?.courses ?? autoFill.proposal?.requiredCourses.length ?? 0;
-  const slotCount = autoFill.appliedCounts?.slots ?? autoFill.proposal?.slots.length ?? 0;
-  const openSlots = slots.filter((slot) => slot.status === "OPEN");
-  const selectCandidates = async (slot: PlanRequirementSlot, candidates: readonly SlotCandidate[]) => {
+  const leaveChoice = () => {
+    setChoice(null);
+    setChoiceGroupId(null);
+    setDraftCourseIds(new Set());
+    setDraftBranchId(null);
+  };
+  const openChoice = (slot: PlanRequirementSlot) => {
+    setMutationError(null);
+    setChoiceGroupId(null);
+    setDraftCourseIds(new Set());
+    setDraftBranchId(null);
+    setChoice(slot);
+  };
+  const toggleBundle = (groupId: string, candidates: readonly SlotCandidate[]) => {
+    setDraftCourseIds((current) => {
+      const next = new Set(current);
+      const ids = candidates.map((candidate) => candidate.course.id).filter((id) => !usedCourseIds.has(id));
+      const remove = ids.length > 0 && ids.every((id) => next.has(id));
+      ids.forEach((id) => remove ? next.delete(id) : next.add(id));
+      setDraftBranchId(remove ? null : groupId);
+      return next;
+    });
+  };
+  const saveChoice = async () => {
+    if (!choice || !draftCandidates.length || violatesMaxCourses || violatesMaxCredits) return;
+    setMutationError(null);
     try {
-      // An ALL category is one student choice, but every required course in it
-      // must be added. Save sequentially so each course is scheduled against
-      // the courses the preceding mutation has already placed.
-      for (const candidate of candidates) await onSelect(slot, candidate);
-      setChoice(null);
-      setChoiceGroupId(null);
-    } catch {
-      // The workspace error banner retains the failure detail and the chooser
-      // stays open so the student can retry or choose a different course.
+      await onSelect(choice, draftCandidates, draftBranchId ?? undefined);
+      leaveChoice();
+    } catch (error) {
+      setMutationError(error instanceof Error ? error.message : "This requirement choice could not be saved.");
     }
   };
+  const runSlotAction = async (action: () => Promise<void>) => {
+    setMutationError(null);
+    try {
+      await action();
+    } catch (error) {
+      setMutationError(error instanceof Error ? error.message : "This requirement choice could not be updated.");
+    }
+  };
+
+  const courseCount = autoFill.appliedCounts?.courses ?? autoFill.proposal?.requiredCourses.length ?? 0;
+  const slotCount = autoFill.appliedCounts?.slots ?? autoFill.proposal?.slots.length ?? 0;
+  const slotsByRequirement = new Map<string, PlanRequirementSlot[]>();
+  slots.forEach((slot) => slotsByRequirement.set(slot.requirementId, [...(slotsByRequirement.get(slot.requirementId) ?? []), slot]));
 
   return <div className="placement-overlay auto-fill-modal-overlay" role="presentation" onMouseDown={close}>
     <section className="placement-dialog auto-fill-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={slotLoading}
@@ -135,60 +201,91 @@ export function AutoFillModal({ open, onClose, programs, autoFill, slots, onSele
       <div className="section-heading">
         <div>
           <p className="eyebrow">Catalog assistant</p>
-          <h2 id={titleId}>{choice ? choice.requirement.name : autoFill.applied ? "Courses added to your plan" : "Auto-fill courses"}</h2>
+          <h2 id={titleId}>{choice ? choice.requirement.name : autoFill.applied ? "Resolve requirement choices" : "Auto-fill courses"}</h2>
         </div>
-        <button className="dialog-close" type="button" aria-label="Close auto-fill" disabled={slotLoading} onClick={close}>×</button>
+        <button className="dialog-close" type="button" aria-label="Close auto-fill" disabled={slotLoading} onClick={close} autoFocus>×</button>
       </div>
       <fieldset className="slot-mutation-fieldset" disabled={slotLoading} aria-busy={slotLoading}>
-      {choice ? <>
-        <p className="muted">{hasNestedChoiceGroups ? "Choose a category, then a course" : "Choose a course"} for this requirement{choice.termKey ? `; it will be placed in ${choice.termKey.replace("-", " ")}` : ""}.</p>
-        {!loadingGroups && choicePath && choicePath.length > 1 && <nav className="requirement-choice-breadcrumb" aria-label="Requirement category path">
-          {choicePath.map((group, index) => <span key={group.id}>{index > 0 && " / "}<button type="button" className="text-button" onClick={() => setChoiceGroupId(index ? group.id : null)}>{group.name}</button></span>)}
-        </nav>}
-        <div className="requirement-choice-list" role="list">
-          {loadingGroups ? <p className="muted">Loading eligible courses…</p> : activeChoiceGroup ? <>
+        {choice ? <>
+          {loadingGroups ? <p className="muted">Loading eligible requirements…</p> : groupError ? <p className="error-message" role="alert">{groupError}</p> : activeChoiceGroup ? <>
+            <p className="requirement-rule"><strong>{constraintSummary(choiceRoot!)}</strong></p>
+            {choiceRoot && (() => {
+              const progress = requirementProgress(choiceRoot, slots);
+              return <p className="muted">Currently selected: {progress.selectedCourses} of {progress.requiredCourses} required course{progress.requiredCourses === 1 ? "" : "s"}{choiceRoot.minCredits != null ? ` · ${progress.selectedCredits} of ${choiceRoot.minCredits} credits` : ""}.</p>;
+            })()}
+            {choicePath && choicePath.length > 1 && <nav className="requirement-choice-breadcrumb" aria-label="Requirement category path">
+              {choicePath.map((group, index) => <span key={group.id}>{index > 0 && " / "}<button type="button" className="text-button" onClick={() => setChoiceGroupId(index ? group.id : null)}>{group.name}</button></span>)}
+            </nav>}
             {activeChoiceGroup.description && <p className="muted">{activeChoiceGroup.description}</p>}
-            {activeChoiceGroup.children.map((group) => <button className="requirement-category-choice" type="button" role="listitem" key={group.id}
-              onClick={() => {
-                const required = requiredCandidatesFor(group);
-                if (group.operator === "ALL" && required.length) void selectCandidates(choice, required);
-                else setChoiceGroupId(group.id);
-              }}>
-              <span><strong>{group.name}</strong><small>{group.operator === "ANY" ? "Choose from this category" : "Add all required courses"}</small></span>
-              <small>{groupSummary(group)}</small>
-            </button>)}
-            {activeChoiceGroup.courses.map((candidate) => <button type="button" role="listitem" key={candidate.course.id}
-              onClick={() => { void selectCandidates(choice, [candidate]); }}>
-              <span><strong>{candidate.course.code}</strong> · {candidate.course.title}</span>
-              <small>{candidate.creditsOverride ?? candidate.course.credits} credits</small>
-            </button>)}
-            {!activeChoiceGroup.children.length && !activeChoiceGroup.courses.length && <p className="muted">No eligible courses are available for this category.</p>}
+            <div className="requirement-choice-list" role="list" aria-label={`Options for ${activeChoiceGroup.name}`}>
+              {activeChoiceGroup.children.map((group) => {
+                const required = group.operator === "ALL" ? requiredCandidatesFor(group) : [];
+                const selected = required.length > 0 && required.every((candidate) => draftCourseIds.has(candidate.course.id));
+                const unavailable = required.some((candidate) => usedCourseIds.has(candidate.course.id));
+                return <button className={`requirement-category-choice${selected ? " is-selected" : ""}`} type="button" role="listitem" key={group.id}
+                  disabled={group.operator === "ALL" && (!required.length || unavailable)}
+                  aria-pressed={group.operator === "ALL" ? selected : undefined}
+                  onClick={() => group.operator === "ALL" ? toggleBundle(group.id, required) : setChoiceGroupId(group.id)}>
+                  <span><strong>{group.name}</strong><small>{group.operator === "ANY" ? "Open this choice category" : selected ? "Required bundle selected" : "Select this required bundle"}</small></span>
+                  <small>{groupSummary(group)}</small>
+                </button>;
+              })}
+              {activeChoiceGroup.courses.map((candidate) => {
+                const selected = draftCourseIds.has(candidate.course.id);
+                const used = usedCourseIds.has(candidate.course.id);
+                return <button type="button" role="listitem" key={candidate.course.id} disabled={used}
+                  className={selected ? "is-selected" : ""} aria-pressed={selected}
+                  onClick={() => { setDraftBranchId(null); setDraftCourseIds(selected ? new Set() : new Set([candidate.course.id])); }}>
+                  <span><strong>{candidate.course.code}</strong> · {candidate.course.title}</span>
+                  <small>{effectiveCredits(candidate)} cr{candidate.minGrade ? ` · ${candidate.minGrade} or higher` : ""}{used ? " · already counts" : selected ? " · selected" : ""}</small>
+                </button>;
+              })}
+              {!activeChoiceGroup.children.length && !activeChoiceGroup.courses.length && <p className="muted">No eligible courses are available for this category.</p>}
+            </div>
+            {draftCandidates.length > 0 && <div className="requirement-selection-summary" aria-live="polite">
+              <strong>{draftCandidates.length} course{draftCandidates.length === 1 ? "" : "s"} selected · {draftCredits} credits</strong>
+              <span>{draftCandidates.map((candidate) => candidate.course.code).join(", ")}</span>
+            </div>}
+            {(violatesMaxCourses || violatesMaxCredits) && <p className="error-message" role="alert">This selection exceeds the requirement’s maximum. Remove a course before saving.</p>}
+            {mutationError && <p className="error-message" role="alert">{mutationError}</p>}
           </> : <p className="muted">This requirement is no longer available in the catalog.</p>}
-        </div>
-        <div className="placement-actions"><button className="secondary-button" type="button" onClick={() => {
-          if (choicePath && choicePath.length > 1) setChoiceGroupId(choicePath[choicePath.length - 2]!.id);
-          else { setChoice(null); setChoiceGroupId(null); }
-        }}>{choicePath && choicePath.length > 1 ? "Back to category" : "Back"}</button></div>
-      </> : <>
-        {autoFill.loading && <p className="muted">Preparing your catalog plan…</p>}
-        {autoFill.error && <p className="error-message" role="alert">{autoFill.error}</p>}
-        {autoFill.proposal && (courseCount > 0 || slotCount > 0) && <>
-          <p>{courseCount} required course{courseCount === 1 ? "" : "s"} {autoFill.applied ? "added" : "will be added"} and {slotCount} choice slot{slotCount === 1 ? "" : "s"} {autoFill.applied ? "created" : "will be created"}.</p>
-          {autoFill.proposal.requiredCourses.length > 0 && <details><summary>Will add ({autoFill.proposal.requiredCourses.length})</summary><ul>{autoFill.proposal.requiredCourses.map(({ course }) => <li key={course.id}>{course.code} — {course.title}</li>)}</ul></details>}
-          {autoFill.proposal.unresolved.length > 0 && <details open><summary>Warnings ({autoFill.proposal.unresolved.length})</summary><ul>{autoFill.proposal.unresolved.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}</ul></details>}
+          <div className="placement-actions">
+            <button className="secondary-button" type="button" onClick={() => {
+              if (choicePath && choicePath.length > 1) setChoiceGroupId(choicePath[choicePath.length - 2]!.id);
+              else leaveChoice();
+            }}>{choicePath && choicePath.length > 1 ? "Back to category" : "Back"}</button>
+            <button className="primary-button" type="button" disabled={!draftCandidates.length || violatesMaxCourses || violatesMaxCredits || loadingGroups}
+              onClick={() => { void saveChoice(); }}>Use selected course{draftCandidates.length === 1 ? "" : "s"}</button>
+          </div>
+        </> : <>
+          {autoFill.loading && <p className="muted">Preparing your catalog plan…</p>}
+          {autoFill.error && <p className="error-message" role="alert">{autoFill.error}</p>}
+          {mutationError && <p className="error-message" role="alert">{mutationError}</p>}
+          {autoFill.proposal && <>
+            <p>{courseCount} required course{courseCount === 1 ? "" : "s"} {autoFill.applied ? "added" : "will be added"} and {slotCount} choice slot{slotCount === 1 ? "" : "s"} {autoFill.applied ? "created" : "will be created"}.</p>
+            {autoFill.proposal.requiredCourses.length > 0 && <details><summary>Required courses ({autoFill.proposal.requiredCourses.length})</summary><ul>{autoFill.proposal.requiredCourses.map(({ course }) => <li key={course.id}>{course.code} — {course.title}</li>)}</ul></details>}
+            {autoFill.proposal.slots.length > 0 && <details><summary>Requirements needing choices ({autoFill.proposal.slots.length})</summary><ul>{autoFill.proposal.slots.map((slot) => <li key={`${slot.requirementId}:${slot.sequence}`}>{slot.requirementName}: choose {slot.requiredCount}{slot.minCredits != null ? ` and complete at least ${slot.minCredits} credits` : ""}</li>)}</ul></details>}
+            {autoFill.proposal.existingCourseIds.length > 0 && <p className="muted">Already covered by planned courses: {autoFill.proposal.existingCourseIds.length}.</p>}
+            {autoFill.proposal.unresolved.length > 0 && <details open><summary>Warnings ({autoFill.proposal.unresolved.length})</summary><ul>{autoFill.proposal.unresolved.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}</ul></details>}
+          </>}
+          {slotsByRequirement.size > 0 && <section className="auto-fill-modal__slots"><h3>Requirement choices</h3>{[...slotsByRequirement].map(([requirementId, requirementSlots]) => {
+            const requirement = findRequirement(groups, requirementId);
+            const progress = requirement ? requirementProgress(requirement, slots) : null;
+            return <article className="requirement-slot-group" key={requirementId}>
+              <div className="requirement-slot__summary"><div><strong>{requirementSlots[0]!.requirement.name}</strong>{requirement && <span>{constraintSummary(requirement)}</span>}</div><span>{progress?.complete ? "Complete" : `${progress?.selectedCourses ?? 0} selected`}</span></div>
+              {progress && <p className="muted">{progress.selectedCourses} of {progress.requiredCourses} distinct courses{requirement?.minCredits != null ? ` · ${progress.selectedCredits} of ${requirement.minCredits} credits` : ""}{progress.dismissedSlots ? ` · ${progress.dismissedSlots} handled elsewhere` : ""}</p>}
+              {requirementSlots.map((slot, index) => <div className={`requirement-slot requirement-slot--${slot.status.toLowerCase()}`} key={slot.id}>
+                <div className="requirement-slot__summary"><strong>Choice {index + 1}</strong><span>{statusLabel(slot)}</span></div>
+                {slot.status === "SELECTED" ? <div className="requirement-slot__selected"><span>{slot.courseLinks.map((link) => link.course.code).join(", ")}</span><button className="text-button" type="button" onClick={() => { void runSlotAction(() => onClear(slot)); }}>Clear</button></div>
+                  : slot.status === "DISMISSED" ? <div className="requirement-slot__selected"><span>Not verified as complete.</span><button className="text-button" type="button" onClick={() => { void runSlotAction(() => onReopen(slot)); }}>Reopen</button></div>
+                    : <div className="requirement-slot__selected"><button className="secondary-button" type="button" disabled={loadingGroups || Boolean(groupError)} onClick={() => openChoice(slot)}>Choose option</button><button className="text-button" type="button" onClick={() => { void runSlotAction(() => onDismiss(slot)); }}>Mark handled elsewhere</button></div>}
+              </div>)}
+            </article>;
+          })}</section>}
+          <div className="placement-actions"><button className="secondary-button" type="button" onClick={close}>Close</button>{autoFill.proposal && !autoFill.applied && <button className="primary-button" type="button" disabled={autoFill.loading} onClick={() => { void autoFill.apply(); }}>{autoFill.loading ? "Adding…" : "Add to plan"}</button>}</div>
         </>}
-        {openSlots.length > 0 && <section className="auto-fill-modal__slots"><h3>Choices needing your attention</h3>{openSlots.map((slot) => <article className="requirement-slot" key={slot.id}>
-          <div className="requirement-slot__summary"><strong>{slot.requirement.name}</strong><span>{slot.status === "OPEN" ? "Needs a choice" : slot.status === "SELECTED" ? "Selected" : "Dismissed"}</span></div>
-          <div className="requirement-slot__selected"><button className="secondary-button" type="button" onClick={() => { setChoiceGroupId(null); setChoice(slot); }}>{slot.requirement.name ? "Choose option" : "Choose course"}</button><button className="text-button" type="button" onClick={() => { void onDismiss(slot).catch(() => undefined); }}>Mark handled elsewhere</button></div>
-        </article>)}</section>}
-        <div className="placement-actions"><button className="secondary-button" type="button" onClick={close}>Close</button>{autoFill.proposal && !autoFill.applied && <button className="primary-button" type="button" disabled={autoFill.loading} onClick={() => { void autoFill.apply(); }}>{autoFill.loading ? "Adding…" : "Add to plan"}</button>}</div>
-      </>}
       </fieldset>
-      {slotLoading && <div className="slot-mutation-overlay" role="status" aria-live="assertive">
-        <span className="slot-spinner" aria-hidden="true" />
-        <strong>Saving your course choice…</strong>
-        <span>Please wait while the plan updates.</span>
-      </div>}
+      {slotLoading && <div className="slot-mutation-overlay" role="status" aria-live="assertive"><span className="slot-spinner" aria-hidden="true" /><strong>Saving your course choice…</strong><span>Please wait while the plan updates.</span></div>}
     </section>
   </div>;
 }
