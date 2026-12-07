@@ -7,6 +7,7 @@ import {
 } from "../plannerTerms";
 import type { PlanRequirementSlot } from "../api/client";
 import { PlannedCourse } from "./PlanBoard";
+import { normalizeCourseStatus } from "../courseStatus";
 import { normalizeDashboardLayout, type DashboardLayout } from "../dashboardLayout";
 
 export type GraduationPlan = {
@@ -55,6 +56,7 @@ export function normalizeGraduationPlan(plan: Omit<GraduationPlan, "programs" | 
   if (!major) return null;
   return {
     ...plan, programs, major,
+    courses: plan.courses.map((course) => ({ ...course, status: normalizeCourseStatus(course.status) })),
     minor: programs.find(({ role }) => role === "MINOR")?.program ?? null,
     startTerm: typeof plan.startTerm === "string" ? plan.startTerm : "",
     endTerm: typeof plan.endTerm === "string" ? plan.endTerm : "",

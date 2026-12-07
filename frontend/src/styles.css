@@ -2048,6 +2048,9 @@ footer {
 .status-dot.planned {
   background: var(--bg-eab464);
 }
+.status-dot.in-progress {
+  background: var(--bg-167d9a);
+}
 .status-dot.open {
   background: var(--bg-cbd8df);
 }
@@ -2951,6 +2954,7 @@ footer {
   margin: 0;
 }
 .planned-course {
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -2968,6 +2972,23 @@ footer {
   font:
     500 9px "DM Sans",
     sans-serif;
+}
+.planned-course-controls.planned-course-controls {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 6px;
+}
+.planned-course-controls select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.planned-course-status[data-status="IN_PROGRESS"] {
+  background: var(--bg-e5f4f5);
+  color: var(--fg-167d9a);
+}
+.planned-course-status[data-status="COMPLETED"] {
+  background: var(--bg-e5f3ed);
+  color: var(--fg-27835e);
 }
 .program-requirements + .program-requirements {
   margin-top: 23px;

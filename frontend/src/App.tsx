@@ -25,6 +25,7 @@ import { AutoFillModal } from "./components/AutoFillModal";
 import { SignIn } from "./components/SignIn";
 import { getTermLabel, listPlanTerms, plannerYears } from "./plannerTerms";
 import { Dashboard } from "./components/Dashboard";
+import type { CourseStatus } from "./courseStatus";
 import { normalizeDashboardLayout, type DashboardWidgetType } from "./dashboardLayout";
 import { usePlanWorkspace } from "./usePlanWorkspace";
 import { useCourseAutoFill } from "./useCourseAutoFill";
@@ -313,7 +314,7 @@ export default function App() {
           planned.id === course.id ? { ...planned, termId } : planned,
         );
       }
-      return [...current, { ...course, termId }];
+      return [...current, { ...course, termId, status: "PLANNED" }];
     });
     setCourseToPlace(null);
   }
@@ -350,6 +351,14 @@ export default function App() {
     } finally {
       setSlotMutationLoading(false);
     }
+  }
+
+  function changeCourseStatus(courseId: string, status: CourseStatus) {
+    updateActivePlanCourses((current) =>
+      current.map((course) =>
+        course.id === courseId ? { ...course, status } : course,
+      ),
+    );
   }
 
   async function handleSignOut() {
@@ -392,17 +401,26 @@ export default function App() {
     switch (widget) {
       case "planner": {
         const unassigned = activePlan.courses.filter((course) => !availablePlanTermIds.has(course.termId));
-        const hasOpenAutoFillSlots = (activePlan.requirementSlots ?? []).some((slot) =>
-          slot.source === "AUTO_FILL" && slot.status === "OPEN",
-        );
         return <>
-          <PlanBoard courses={activePlan.courses} onRemove={removeCourse} onMove={moveCourse} onPlace={placeCourse}
+          {unassigned.length > 0 && <section className="dashboard-summary">
+            <h2>Unscheduled courses</h2>
+            <p className="muted">These courses need a semester within this plan’s range.</p>
+            {unassigned.map((course) => <label className="dashboard-unassigned" key={course.id}>
+              <span>{course.code} · {course.title}</span>
+              <select aria-label={`Schedule ${course.code}`} value="" onChange={(event) => moveCourse(course.id, event.target.value)}>
+                <option value="" disabled>Choose a semester</option>
+                {planTerms.filter((term) => availablePlanTermIds.has(term.id)).map((term) => <option key={term.id} value={term.id}>{term.label}</option>)}
+              </select>
+            </label>)}
+          </section>}
+          <PlanBoard courses={activePlan.courses} onRemove={removeCourse} onMove={moveCourse} onStatusChange={changeCourseStatus} onPlace={placeCourse}
             startTerm={activePlan.startTerm} endTerm={activePlan.endTerm} prerequisiteIssues={prerequisiteIssues}
             onShowPrerequisiteIssue={setIssueCourse} onShowCourseDetails={setPlannedCourseDetails} />
         </>;
       }
       case "course-search": return <CourseSearch plannedCourseIds={plannedCourseIds} onAdd={requestCoursePlacement} />;
       case "requirements": return <RequirementsPanel programs={activePrograms} onPlanCourse={requestCoursePlacement}
+      case "requirements": return <RequirementsPanel programs={activePrograms} plannedCourses={activePlan.courses} onPlanCourse={requestCoursePlacement}
         canAutoFill={Boolean(user)} autoFill={autoFill} requirementSlots={activePlan.requirementSlots ?? []}
         onChooseSlot={() => undefined}
         onClearSlot={(slot) => { void updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" }); }}

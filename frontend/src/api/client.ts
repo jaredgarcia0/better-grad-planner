@@ -1,3 +1,4 @@
+import type { CourseStatus } from "../courseStatus";
 import type { DashboardLayout } from "../dashboardLayout";
 
 export type Pagination = {
@@ -135,6 +136,7 @@ export type DegreePlan = {
   courses: {
     course: Course;
     termKey: string | null;
+    status?: CourseStatus;
     term?: { name?: string; startDate?: string } | null;
   }[];
   requirementSlots?: PlanRequirementSlot[];
@@ -292,7 +294,7 @@ export type PlanWorkspaceInput = {
   notes: string;
   requirementLayout?: RequirementSectionId[];
   dashboardLayout: DashboardLayout;
-  courses: { courseId: string; termKey: string }[];
+  courses: { courseId: string; termKey: string; status: CourseStatus }[];
   requirementSlots?: {
     requirementId: string;
     sequence: number;

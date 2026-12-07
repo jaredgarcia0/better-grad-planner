@@ -71,6 +71,7 @@ const requirementSlotSchema = z.strictObject({
   termKey: termKeySchema,
   notes: z.string().nullable().optional(),
 });
+export const plannedCourseStatusSchema = z.enum(["PLANNED", "IN_PROGRESS", "COMPLETED"]);
 
 // Calendar order within each year, independent of lexical season ordering.
 function termOrder(term: string) {
@@ -90,7 +91,11 @@ export const planWorkspaceSchema = z.strictObject({
   notes: z.string(),
   dashboardLayout: dashboardLayoutSchema.nullable(),
   requirementLayout: requirementLayoutSchema.optional(),
-  courses: z.array(z.strictObject({ courseId: uuidSchema, termKey: termKeySchema })).max(500),
+  courses: z.array(z.strictObject({
+    courseId: uuidSchema,
+    termKey: termKeySchema,
+    status: plannedCourseStatusSchema.optional(),
+  })).max(500),
   // Optional preserves auto-fill slots for older clients that only understand courses.
   requirementSlots: z.array(requirementSlotSchema).max(500).optional(),
 }).superRefine((value, context) => {

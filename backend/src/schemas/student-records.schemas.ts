@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { dashboardLayoutSchema, requirementLayoutSchema, termKeySchema } from "./plan-workspace.schemas.js";
+import { dashboardLayoutSchema, plannedCourseStatusSchema, requirementLayoutSchema, termKeySchema } from "./plan-workspace.schemas.js";
 import {
   booleanSchema,
   integerSchema,
@@ -84,6 +84,7 @@ const plannedCourseFields = {
   courseId: uuidSchema,
   termId: uuidSchema.nullable().optional(),
   termKey: termKeySchema.nullable().optional(),
+  status: plannedCourseStatusSchema.optional(),
   sequence: integerSchema.min(0),
   notes: optionalStringSchema,
 };

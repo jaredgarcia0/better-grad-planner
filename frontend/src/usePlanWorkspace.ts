@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyCourseAutoFill, deleteDegreePlan, mutateRequirementSlot, previewCourseAutoFill, type RequirementSlotMutation } from "./api/client";
 import type { GraduationPlan } from "./components/PlanLibrary";
+import { normalizeCourseStatus } from "./courseStatus";
 import { importedLocalPlanIds, loadLocalPlans, loadRemotePlans, markLocalPlanImported, saveLocalPlans, saveRemotePlan } from "./planRepository";
 
 function message(error: unknown) {
@@ -125,6 +126,7 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
       const generatedCourses = result.data.courses.map((entry) => ({
         ...entry.course,
         termId: entry.termKey ?? "",
+        status: normalizeCourseStatus(entry.status),
       }));
       // The server is authoritative for generated courses. Keep client-only
       // presentation state and resolved program details already in memory.
@@ -145,7 +147,11 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     publish(plansRef.current.map((plan) => {
       if (plan.id !== id) return plan;
       const courses = result.data.plannedCourse && !plan.courses.some((course) => course.id === result.data.plannedCourse!.course.id)
-        ? [...plan.courses, { ...result.data.plannedCourse.course, termId: result.data.plannedCourse.termKey ?? "" }]
+        ? [...plan.courses, {
+          ...result.data.plannedCourse.course,
+          termId: result.data.plannedCourse.termKey ?? "",
+          status: normalizeCourseStatus(result.data.plannedCourse.status),
+        }]
         : plan.courses;
       return {
         ...plan,

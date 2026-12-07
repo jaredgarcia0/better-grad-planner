@@ -148,6 +148,21 @@ describe("authenticated workspace snapshots", () => {
     expect(prismaMocks.plannedCourse.update).toHaveBeenCalledWith(expect.objectContaining({ data: { sequence: 0, termKey, termId: null } }));
   });
 
+  it("saves course statuses on retained and new courses, and keeps the saved status when omitted", async () => {
+    prismaMocks.plannedCourse.findMany.mockResolvedValue([{ courseId: testIds.course, termKey: "fall-2026", status: "PLANNED" }]);
+    expect((await save({ ...snapshot(), courses: [
+      { courseId: testIds.course, termKey: "fall-2026", status: "COMPLETED" },
+      { courseId: testIds.secondCourse, termKey: "", status: "IN_PROGRESS" },
+    ] })).status).toBe(200);
+    expect(prismaMocks.plannedCourse.update).toHaveBeenCalledWith(expect.objectContaining({ data: { sequence: 0, termKey: "fall-2026", status: "COMPLETED" } }));
+    expect(prismaMocks.plannedCourse.createMany).toHaveBeenCalledWith({ data: [
+      { courseId: testIds.secondCourse, termKey: "", status: "IN_PROGRESS", planId, sequence: 1 },
+    ] });
+
+    expect((await save()).status).toBe(200);
+    expect(prismaMocks.plannedCourse.update.mock.lastCall![0].data).not.toHaveProperty("status");
+  });
+
   it("clears all courses on an empty snapshot and preserves an omitted requirementLayout", async () => {
     expect((await save({ ...snapshot(), courses: [] })).status).toBe(200);
     expect(prismaMocks.plannedCourse.deleteMany).toHaveBeenCalledWith({ where: { planId, courseId: { notIn: [] } } });

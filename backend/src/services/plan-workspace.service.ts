@@ -173,6 +173,8 @@ export async function savePlanWorkspace(id: string, userId: string, snapshot: Pl
               data: {
                 sequence,
                 termKey: course.termKey,
+                // Clients that predate course statuses omit it; keep the saved value.
+                ...(course.status ? { status: course.status } : {}),
                 ...(previousTermKey !== course.termKey ? { termId: null } : {}),
               },
             });
