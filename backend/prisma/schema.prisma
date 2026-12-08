@@ -64,6 +64,12 @@ enum RequirementSlotSource {
   MANUAL
 }
 
+enum PlanDependencyStatus {
+  UNRESOLVED
+  SATISFIED
+  CONFLICT
+}
+
 enum PlannedCourseStatus {
   PLANNED
   IN_PROGRESS
@@ -214,6 +220,7 @@ model DegreePlan {
   programs Json?
   startTerm String?
   endTerm String?
+  planningSeasons String[] @default(["winter", "spring"])
   status    DegreePlanStatus @default(DRAFT)
   isDefault Boolean          @default(false)
   createdAt DateTime         @default(now())
@@ -223,6 +230,7 @@ model DegreePlan {
   program DegreeProgram   @relation(fields: [programId], references: [id], onDelete: Restrict)
   courses PlannedCourse[]
   requirementSlots PlanRequirementSlot[]
+  courseDependencies PlanCourseDependency[]
 
   @@unique([userId, name])
   @@index([userId, updatedAt])
@@ -281,6 +289,25 @@ model PlanRequirementSlotCourse {
 
   @@id([slotId, courseId])
   @@index([courseId])
+}
+
+// Plan-local prerequisite state is deliberately separate from immutable
+// catalog prerequisite rows. A valid requirement choice may be retained while
+// its eventual schedule is still blocked by another course.
+model PlanCourseDependency {
+  id                   String               @id @default(uuid()) @db.Uuid
+  planId               String               @db.Uuid
+  courseId             String               @db.Uuid
+  prerequisiteCourseId String               @db.Uuid
+  type                 PrerequisiteType
+  status               PlanDependencyStatus @default(UNRESOLVED)
+  message              String?
+  plan                 DegreePlan           @relation(fields: [planId], references: [id], onDelete: Cascade)
+  course               Course               @relation("PlanDependencyCourse", fields: [courseId], references: [id], onDelete: Cascade)
+  prerequisiteCourse   Course               @relation("PlanDependencyPrerequisite", fields: [prerequisiteCourseId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, courseId, prerequisiteCourseId, type])
+  @@index([planId, status])
 }
 
 model CompletedCourse {
@@ -359,6 +386,8 @@ model Course {
   requirementSlotLinks PlanRequirementSlotCourse[]
   completedCourses   CompletedCourse[]
   transferCourses    TransferCourse[]
+  dependencyCourses PlanCourseDependency[] @relation("PlanDependencyCourse")
+  dependencyPrerequisites PlanCourseDependency[] @relation("PlanDependencyPrerequisite")
 
   @@unique([universityId, code])
   @@index([universityId, title])

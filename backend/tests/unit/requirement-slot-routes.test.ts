@@ -60,7 +60,7 @@ describe("requirement-slot mutation route", () => {
     expect((await request(app).patch(`/api/plans/${planId}/requirement-slots/${slotId}`).set("Cookie", cookie).send({ status: "OPEN" })).status).toBe(400);
   });
 
-  it("selects an eligible course without saving the complete workspace", async () => {
+  it("persists an eligible selection without scheduling while choices remain", async () => {
     const response = await request(app)
       .patch(`/api/plans/${planId}/requirement-slots/${slotId}`)
       .set("Cookie", cookie)
@@ -68,12 +68,57 @@ describe("requirement-slot mutation route", () => {
 
     expect(response.status).toBe(200);
     expect(prismaMocks.plannedCourse.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ planId, courseId: testIds.course, termKey: "fall-2026" }),
+      data: expect.objectContaining({ planId, courseId: testIds.course, termKey: null }),
     }));
     expect(prismaMocks.planRequirementSlot.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: slotId }, data: expect.objectContaining({ selectedCourseId: testIds.course, status: "SELECTED" }),
     }));
+    expect(prismaMocks.planCourseDependency.createMany).toHaveBeenCalledWith(expect.objectContaining({ skipDuplicates: true }));
     expect(response.body.data.slot).toMatchObject({ id: slotId, status: "SELECTED", selectedCourseId: testIds.course });
+  });
+
+  it("schedules the complete selected set only after the final open slot resolves", async () => {
+    prismaMocks.planRequirementSlot.count.mockResolvedValue(0);
+    prismaMocks.planRequirementSlot.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ courseLinks: [{ course: courseFixture() }] }])
+      .mockResolvedValueOnce([]);
+
+    const response = await request(app)
+      .patch(`/api/plans/${planId}/requirement-slots/${slotId}`)
+      .set("Cookie", cookie)
+      .send({ selectedCourseId: testIds.course });
+
+    expect(response.status).toBe(200);
+    expect(prismaMocks.plannedCourse.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { planId, courseId: testIds.course },
+      data: { termKey: "fall-2026" },
+    }));
+  });
+
+  it("schedules previously unassigned required courses together with the final slot choice", async () => {
+    const requiredCourseId = testIds.secondCourse;
+    prismaMocks.degreePlan.findFirst.mockResolvedValue({
+      ...plan,
+      courses: [{
+        courseId: requiredCourseId,
+        sequence: 0,
+        termKey: null,
+        course: courseFixture({ id: requiredCourseId, code: "CS 201" }),
+      }],
+    });
+    prismaMocks.planRequirementSlot.count.mockResolvedValue(0);
+
+    const response = await request(app)
+      .patch(`/api/plans/${planId}/requirement-slots/${slotId}`)
+      .set("Cookie", cookie)
+      .send({ selectedCourseId: testIds.course });
+
+    expect(response.status).toBe(200);
+    expect(prismaMocks.plannedCourse.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { planId, courseId: requiredCourseId },
+      data: { termKey: "fall-2026" },
+    }));
   });
 
   it("selects an eligible nested ALL bundle atomically and retains every coverage link", async () => {
@@ -117,7 +162,7 @@ describe("requirement-slot mutation route", () => {
     });
   });
 
-  it("uses the plan's term range when the catalog has no academic terms", async () => {
+  it("keeps a selected course unassigned when the catalog has no academic terms", async () => {
     prismaMocks.academicTerm.findMany.mockResolvedValue([]);
 
     const response = await request(app)
@@ -127,7 +172,7 @@ describe("requirement-slot mutation route", () => {
 
     expect(response.status).toBe(200);
     expect(prismaMocks.plannedCourse.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ termKey: "fall-2026" }),
+      data: expect.objectContaining({ termKey: null }),
     }));
   });
 
@@ -141,7 +186,7 @@ describe("requirement-slot mutation route", () => {
     expect(prismaMocks.plannedCourse.create).not.toHaveBeenCalled();
   });
 
-  it("recomputes a selected candidate's term instead of trusting the provisional slot term", async () => {
+  it("accepts a valid candidate with an unsatisfied prerequisite without assigning a term", async () => {
     prismaMocks.degreePlan.findFirst.mockResolvedValue({
       ...plan,
       endTerm: "winter-2027",
@@ -161,7 +206,7 @@ describe("requirement-slot mutation route", () => {
       { code: "2027-WINTER", name: "Winter 2027", startsOn: new Date("2027-01-01") },
     ]);
     prismaMocks.coursePrerequisite.findMany.mockResolvedValue([{
-      prerequisiteCourseId: testIds.course, type: "PREREQUISITE", groupNumber: 0, isAlternative: false,
+      courseId: testIds.secondCourse, prerequisiteCourseId: testIds.course, type: "PREREQUISITE",
     }]);
     prismaMocks.plannedCourse.create.mockResolvedValue({
       id: "planned", planId, courseId: testIds.secondCourse, termKey: "winter-2027", sequence: 1, notes: null,
@@ -175,7 +220,10 @@ describe("requirement-slot mutation route", () => {
 
     expect(response.status).toBe(200);
     expect(prismaMocks.plannedCourse.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ courseId: testIds.secondCourse, termKey: "winter-2027" }),
+      data: expect.objectContaining({ courseId: testIds.secondCourse, termKey: null }),
+    }));
+    expect(prismaMocks.planCourseDependency.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ courseId: testIds.secondCourse, prerequisiteCourseId: testIds.course, status: "SATISFIED" })],
     }));
   });
 });

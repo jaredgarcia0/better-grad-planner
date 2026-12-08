@@ -90,6 +90,7 @@ export type AutoFillRequirementCourse = {
   creditsOverride?: number | null;
 };
 export type AutoFillProposal = {
+  version: string;
   requiredCourses: { course: Course; requirementIds: string[]; termKey?: string }[];
   slots: {
     requirementId: string;
@@ -106,6 +107,16 @@ export type AutoFillProposal = {
   }[];
   existingCourseIds: string[];
   unresolved: { code: string; message: string; programId?: string; requirementId?: string }[];
+  termCredits?: { termKey: string; credits: number }[];
+  /** Retained choices from programs no longer selected for this plan. */
+  staleSlots: {
+    id: string;
+    requirementId: string;
+    sequence: number;
+    requirementName: string;
+    programId: string;
+    status: RequirementSlotStatus;
+  }[];
 };
 export type CoursePrerequisite = {
   id: string;
@@ -135,6 +146,7 @@ export type DegreePlan = {
   programs: { programId: string; role: "MAJOR" | "MINOR" | "CERTIFICATE" }[] | null;
   startTerm: string | null;
   endTerm: string | null;
+  planningSeasons: ("winter" | "spring" | "fall")[];
   program: Program;
   courses: {
     course: Course;
@@ -294,6 +306,7 @@ export type PlanWorkspaceInput = {
   programs: NonNullable<DegreePlan["programs"]>;
   startTerm: string;
   endTerm: string;
+  planningSeasons: ("winter" | "spring" | "fall")[];
   notes: string;
   requirementLayout?: RequirementSectionId[];
   dashboardLayout: DashboardLayout;
@@ -325,10 +338,10 @@ export function previewCourseAutoFill(planId: string) {
 }
 
 /** Applies a fresh server-side proposal and returns the refreshed workspace. */
-export function applyCourseAutoFill(planId: string) {
+export function applyCourseAutoFill(planId: string, expectedVersion?: string) {
   return apiRequest<{ data: DegreePlan; proposal: AutoFillProposal }>(`/api/plans/${planId}/auto-fill`, {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify(expectedVersion ? { expectedVersion } : {}),
   });
 }
 

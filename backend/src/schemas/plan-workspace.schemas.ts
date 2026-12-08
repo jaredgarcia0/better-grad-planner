@@ -62,6 +62,7 @@ export const termKeySchema = z.string().regex(/^(?:|(fall|winter|spring)-\d{4})$
   .refine((value) => value === value.trim(), "Terms must not contain surrounding whitespace.");
 const requirementSlotStatusSchema = z.enum(["OPEN", "SELECTED", "DISMISSED"]);
 const requirementSlotSourceSchema = z.enum(["AUTO_FILL", "MANUAL"]);
+const planningSeasonSchema = z.enum(["winter", "spring", "fall"]);
 const requirementSlotSchema = z.strictObject({
   requirementId: uuidSchema,
   sequence: integerSchema.min(0),
@@ -88,6 +89,7 @@ export const planWorkspaceSchema = z.strictObject({
   })).min(1).max(500),
   startTerm: termKeySchema,
   endTerm: termKeySchema,
+  planningSeasons: z.array(planningSeasonSchema).length(2).default(["winter", "spring"]),
   notes: z.string(),
   dashboardLayout: dashboardLayoutSchema.nullable(),
   requirementLayout: requirementLayoutSchema.optional(),
@@ -109,6 +111,9 @@ export const planWorkspaceSchema = z.strictObject({
   }
   if (value.startTerm && value.endTerm && termOrder(value.startTerm) > termOrder(value.endTerm)) {
     context.addIssue({ code: "custom", path: ["endTerm"], message: "endTerm must be on or after startTerm." });
+  }
+  if (new Set(value.planningSeasons).size !== 2) {
+    context.addIssue({ code: "custom", path: ["planningSeasons"], message: "Choose exactly two different semesters." });
   }
   const courseIds = value.courses.map((course) => course.courseId.toLowerCase());
   if (new Set(courseIds).size !== courseIds.length) {

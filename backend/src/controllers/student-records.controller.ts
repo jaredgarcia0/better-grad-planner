@@ -79,7 +79,7 @@ export const previewAutoFill = asyncHandler(async (req, res) => {
 });
 
 export const applyAutoFill = asyncHandler(async (req, res) => {
-  const result = await applyCourseAutoFill(req.params.id as string, req.user!.id);
+  const result = await applyCourseAutoFill(req.params.id as string, req.user!.id, req.body.expectedVersion as string | undefined);
   res.json({ data: result.plan, proposal: result.proposal });
 });
 

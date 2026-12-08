@@ -49,6 +49,7 @@ export const prismaMocks = {
   plannedCourse: createModel(),
   planRequirementSlot: createModel(),
   planRequirementSlotCourse: createModel(),
+  planCourseDependency: createModel(),
   completedCourse: createModel(),
   transferCourse: createModel(),
 };

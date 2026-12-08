@@ -15,6 +15,15 @@ import { planInclude, workspaceResponse } from "./plan-workspace.service.js";
 
 type DatabaseClient = Prisma.TransactionClient | typeof prisma;
 type PlanProgramSelection = { programId: string; role: "MAJOR" | "MINOR" | "CERTIFICATE" };
+export type StaleRequirementSlot = {
+  id: string;
+  requirementId: string;
+  sequence: number;
+  requirementName: string;
+  programId: string;
+  status: "OPEN" | "SELECTED" | "DISMISSED";
+};
+export type CourseAutoFillProposal = AutoFillProposal & { staleSlots: StaleRequirementSlot[]; version: string };
 
 function catalogTermKey(term: { code: string; name: string; startsOn: Date }) {
   const text = `${term.code} ${term.name}`.toLowerCase();
@@ -22,6 +31,25 @@ function catalogTermKey(term: { code: string; name: string; startsOn: Date }) {
   if (match) return `${match[1] ?? match[4]}-${match[2] ?? match[3]}`;
   const month = term.startsOn.getUTCMonth();
   return `${month < 4 ? "winter" : month < 8 ? "spring" : "fall"}-${term.startsOn.getUTCFullYear()}`;
+}
+
+function planRangeTerms(startTerm: string | null, endTerm: string | null) {
+  const rank = (term: string) => {
+    const match = /^(winter|spring|fall)-(\d{4})$/.exec(term);
+    return match ? Number(match[2]) * 3 + ({ winter: 0, spring: 1, fall: 2 }[match[1]!]!) : Number.NaN;
+  };
+  if (!startTerm || !endTerm) return [];
+  const start = rank(startTerm);
+  const end = rank(endTerm);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) return [];
+  const seasons = ["winter", "spring", "fall"] as const;
+  const months = [0, 4, 8];
+  return Array.from({ length: end - start + 1 }, (_, offset) => {
+    const value = start + offset;
+    const seasonIndex = value % 3;
+    const year = Math.floor(value / 3);
+    return { key: `${seasons[seasonIndex]}-${year}`, startsOn: new Date(Date.UTC(year, months[seasonIndex], 1)) };
+  });
 }
 
 async function loadPrerequisites(db: DatabaseClient, courseIds: readonly string[]): Promise<PrerequisiteEdge[]> {
@@ -122,8 +150,15 @@ async function loadProposal(db: DatabaseClient, planId: string, userId: string) 
       programs: true,
       startTerm: true,
       endTerm: true,
+      planningSeasons: true,
+      updatedAt: true,
       courses: { select: { courseId: true, sequence: true, termKey: true, course: { select: { credits: true } } } },
-      requirementSlots: { select: { requirementId: true, sequence: true, status: true, selectedCourseId: true } },
+      requirementSlots: {
+        select: {
+          id: true, requirementId: true, sequence: true, status: true, selectedCourseId: true,
+          requirement: { select: { name: true, programId: true } },
+        },
+      },
     },
   });
   if (!plan) throw new HttpError(404, "The requested record was not found.");
@@ -185,27 +220,56 @@ async function loadProposal(db: DatabaseClient, planId: string, userId: string) 
   ]);
   const proposal = scheduleCourseAutoFill({
     proposal: resolved,
-    terms: terms.map((term) => ({ key: catalogTermKey(term), startsOn: term.startsOn })),
+    terms: terms.length
+      ? terms.map((term) => ({ key: catalogTermKey(term), startsOn: term.startsOn }))
+      : planRangeTerms(plan.startTerm, plan.endTerm),
     startTerm: plan.startTerm,
     endTerm: plan.endTerm,
+    planningSeasons: plan.planningSeasons as ("winter" | "spring" | "fall")[],
     existingCourses: plan.courses.map((course) => ({
       courseId: course.courseId, credits: course.course?.credits ?? 0, termKey: course.termKey,
     })),
     completedCourseIds: [...completed.map((course) => course.courseId), ...transfers.map((course) => course.courseId)],
     prerequisiteEdges,
   });
-  return { plan, proposal };
+  // Slots deliberately remain persisted when a program changes. They may
+  // represent a selected course or an advising decision, so silently deleting
+  // them would lose student work. Instead, report slots outside the active
+  // major/minor/certificate/GE set for explicit review in the next preview.
+  const activeProgramIds = new Set(programIds.map((id) => id.toLowerCase()));
+  const staleSlots: StaleRequirementSlot[] = plan.requirementSlots
+    .filter((slot) => !activeProgramIds.has(slot.requirement.programId.toLowerCase()))
+    .map((slot) => ({
+      id: slot.id,
+      requirementId: slot.requirementId,
+      sequence: slot.sequence,
+      requirementName: slot.requirement.name,
+      programId: slot.requirement.programId,
+      status: slot.status,
+    }));
+  return {
+    plan,
+    // Older test fixtures and legacy adapters may omit updatedAt. Production
+    // Prisma rows always provide it; an empty value simply disables the
+    // optional optimistic-concurrency token for that legacy response.
+    proposal: { ...proposal, staleSlots, version: plan.updatedAt?.toISOString() ?? "" },
+    prerequisiteEdges,
+    completedCourseIds: [...completed.map((course) => course.courseId), ...transfers.map((course) => course.courseId)],
+  };
 }
 
-export async function previewCourseAutoFill(planId: string, userId: string): Promise<AutoFillProposal> {
+export async function previewCourseAutoFill(planId: string, userId: string): Promise<CourseAutoFillProposal> {
   return (await loadProposal(prisma, planId, userId)).proposal;
 }
 
-export async function applyCourseAutoFill(planId: string, userId: string) {
+export async function applyCourseAutoFill(planId: string, userId: string, expectedVersion?: string) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await prisma.$transaction(async (tx) => {
-        const { plan, proposal } = await loadProposal(tx, planId, userId);
+        const { plan, proposal, prerequisiteEdges, completedCourseIds } = await loadProposal(tx, planId, userId);
+        if (expectedVersion && proposal.version !== expectedVersion) {
+          throw new HttpError(409, "This plan changed after the auto-fill preview. Review the new preview before applying it.");
+        }
         const nextSequence = Math.max(-1, ...plan.courses.map((course) => course.sequence)) + 1;
         if (proposal.requiredCourses.length) {
           await tx.plannedCourse.createMany({
@@ -231,6 +295,26 @@ export async function applyCourseAutoFill(planId: string, userId: string) {
             skipDuplicates: true,
           });
         }
+        const generatedCourseIds = new Set(proposal.requiredCourses.map((item) => item.course.id));
+        const satisfiedCourseIds = new Set([
+          ...completedCourseIds,
+          ...plan.courses.filter((course) => Boolean(course.termKey)).map((course) => course.courseId),
+          ...proposal.requiredCourses.filter((course) => Boolean(course.termKey)).map((course) => course.course.id),
+        ]);
+        const dependencyRows = prerequisiteEdges
+          .filter((edge) => generatedCourseIds.has(edge.courseId))
+          .map((edge) => ({
+            planId,
+            courseId: edge.courseId,
+            prerequisiteCourseId: edge.prerequisiteCourse.id,
+            type: edge.type,
+            status: satisfiedCourseIds.has(edge.prerequisiteCourse.id) ? "SATISFIED" as const : "UNRESOLVED" as const,
+            message: satisfiedCourseIds.has(edge.prerequisiteCourse.id) ? null : "Awaiting prerequisite scheduling.",
+          }));
+        if (dependencyRows.length) await tx.planCourseDependency.createMany({ data: dependencyRows, skipDuplicates: true });
+        // Relation writes do not reliably advance DegreePlan.updatedAt. Bump
+        // it explicitly so a preview token also protects concurrent applies.
+        await tx.degreePlan.update({ where: { id: planId }, data: { updatedAt: new Date() } });
         const updated = await tx.degreePlan.findUniqueOrThrow({ where: { id: planId }, include: planInclude });
         return { plan: workspaceResponse(updated), proposal };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

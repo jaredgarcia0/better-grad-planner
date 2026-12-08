@@ -76,9 +76,6 @@
   gap: 14px;
   padding: 0 14px 14px;
 }
-.term-grid--unscheduled {
-  grid-template-columns: minmax(0, 1fr);
-}
 .term-card {
   min-height: 235px;
   display: flex;
@@ -265,9 +262,6 @@
   grid-template-columns: repeat(3, minmax(190px, 1fr));
   gap: 14px;
   padding: 0 14px 14px;
-}
-.term-grid--unscheduled {
-  grid-template-columns: minmax(0, 1fr);
 }
 .term-card {
   min-height: 235px;
@@ -2900,6 +2894,17 @@ footer {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 13px;
 }
+.planning-seasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.planning-seasons legend { font-weight: 700; }
+.planning-seasons p { width: 100%; margin: 0; color: var(--fg-74889a); font-size: 13px; }
+.planning-seasons label { display: inline-flex; align-items: center; gap: 6px; }
 .setup-error {
   margin: 0;
 }
@@ -3197,9 +3202,6 @@ footer {
   grid-template-columns: repeat(3, minmax(190px, 1fr));
   gap: 14px;
   padding: 0 14px 14px;
-}
-.term-grid--unscheduled {
-  grid-template-columns: minmax(0, 1fr);
 }
 .term-card {
   min-height: 235px;

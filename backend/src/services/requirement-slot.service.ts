@@ -1,6 +1,8 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
 import { HttpError } from "../utils/httpError.js";
+import { scheduleCourseAutoFill, type PrerequisiteEdge } from "./course-auto-fill-scheduler.service.js";
+import type { CatalogCourse, ProposedCourse } from "./course-auto-fill.service.js";
 
 type SlotMutation =
   | { selectedCourseId: string }
@@ -72,6 +74,90 @@ function assertTermBoundary(termKey: string, startTerm: string | null, endTerm: 
   }
 }
 
+async function loadPrerequisites(tx: Prisma.TransactionClient, courseIds: readonly string[]): Promise<PrerequisiteEdge[]> {
+  const seen = new Set<string>();
+  let frontier = [...new Set(courseIds)];
+  const edges: PrerequisiteEdge[] = [];
+  while (frontier.length) {
+    const batch = frontier.filter((id) => !seen.has(id));
+    batch.forEach((id) => seen.add(id));
+    if (!batch.length) break;
+    const found = await tx.coursePrerequisite.findMany({
+      where: { courseId: { in: batch } },
+      select: {
+        courseId: true, type: true, groupNumber: true, isAlternative: true,
+        prerequisiteCourse: { select: { id: true, code: true, title: true, credits: true, active: true } },
+      },
+    }) ?? [];
+    edges.push(...found);
+    frontier = found.map((edge) => edge.prerequisiteCourse.id);
+  }
+  return edges;
+}
+
+async function scheduleResolvedChoices(
+  tx: Prisma.TransactionClient,
+  plan: {
+    id: string;
+    startTerm: string | null;
+    endTerm: string | null;
+    planningSeasons: string[];
+    courses: {
+      courseId: string;
+      sequence: number;
+      termKey: string | null;
+      course: { id: string; code: string; title: string; credits: number; active: boolean };
+    }[];
+  },
+  universityId: string,
+  userId: string,
+) {
+  const pending = new Map<string, ProposedCourse>();
+  // Auto-fill courses remain unassigned while any requirement slots are open.
+  // Once the final slot is resolved, finalize one proposal from every such
+  // course so prerequisites and semester capacity are evaluated together.
+  for (const planned of plan.courses) {
+    if (planned.termKey) continue;
+    pending.set(planned.course.id, { course: planned.course as CatalogCourse, requirementIds: [] });
+  }
+  if (!pending.size) return [];
+  const [terms, completed, transfers, prerequisites] = await Promise.all([
+    tx.academicTerm.findMany({ where: { universityId }, select: { code: true, name: true, startsOn: true }, orderBy: { startsOn: "asc" } }) ?? [],
+    tx.completedCourse.findMany({ where: { userId }, select: { courseId: true } }) ?? [],
+    tx.transferCourse.findMany({ where: { userId }, select: { courseId: true } }) ?? [],
+    loadPrerequisites(tx, [...pending.keys()]),
+  ]);
+  const catalogTerms = terms.map((term) => ({ key: catalogTermKey(term), startsOn: term.startsOn }));
+  const result = scheduleCourseAutoFill({
+    // Finalize the complete proposal only after the last choice is resolved.
+    // The pending list is also supplied so the scheduler does not treat these
+    // already-persisted, unassigned rows as satisfied existing coursework.
+    proposal: { requiredCourses: [...pending.values()], slots: [], existingCourseIds: [], unresolved: [] },
+    pendingCourses: [...pending.values()], terms: catalogTerms.length ? catalogTerms : planRangeTerms(plan.startTerm, plan.endTerm),
+    startTerm: plan.startTerm, endTerm: plan.endTerm,
+    planningSeasons: plan.planningSeasons as ("winter" | "spring" | "fall")[],
+    existingCourses: plan.courses.map((course) => ({
+      courseId: course.courseId, credits: course.course.credits, termKey: course.termKey,
+    })),
+    completedCourseIds: [...completed.map((course) => course.courseId), ...transfers.map((course) => course.courseId)],
+    prerequisiteEdges: prerequisites,
+  });
+  const existing = new Set(plan.courses.map((course) => course.courseId));
+  const nextSequence = Math.max(-1, ...plan.courses.map((course) => course.sequence)) + 1;
+  for (const [index, item] of result.requiredCourses.entries()) {
+    if (existing.has(item.course.id)) {
+      await tx.plannedCourse.updateMany({ where: { planId: plan.id, courseId: item.course.id }, data: { termKey: item.termKey || null } });
+    } else {
+      await tx.plannedCourse.create({ data: { planId: plan.id, courseId: item.course.id, termKey: item.termKey || null, sequence: nextSequence + index } });
+    }
+  }
+  await tx.planRequirementSlot.updateMany({ where: { planId: plan.id, status: "SELECTED" }, data: { termKey: null } });
+  if (result.requiredCourses.every((course) => Boolean(course.termKey))) {
+    await tx.planCourseDependency.updateMany({ where: { planId: plan.id, status: "UNRESOLVED" }, data: { status: "SATISFIED", message: null } });
+  }
+  return result.unresolved;
+}
+
 /** Update one requirement choice without replacing the plan workspace snapshot. */
 export async function mutateRequirementSlot(
   planId: string,
@@ -83,8 +169,15 @@ export async function mutateRequirementSlot(
     const plan = await tx.degreePlan.findFirst({
       where: { id: planId, userId },
       select: {
-        id: true, programId: true, programs: true, startTerm: true, endTerm: true,
-        courses: { select: { courseId: true, sequence: true, termKey: true, course: { select: { credits: true } } } },
+        id: true, programId: true, programs: true, startTerm: true, endTerm: true, planningSeasons: true,
+        courses: {
+          select: {
+            courseId: true,
+            sequence: true,
+            termKey: true,
+            course: { select: { id: true, code: true, title: true, credits: true, active: true } },
+          },
+        },
       },
     });
     if (!plan) throw new HttpError(404, "The requested record was not found.");
@@ -124,7 +217,13 @@ export async function mutateRequirementSlot(
       select: {
         id: true, parentId: true, operator: true, minCourses: true, maxCourses: true,
         minCredits: true, maxCredits: true,
-        courses: { select: { courseId: true, creditsOverride: true, course: { select: { id: true, credits: true, active: true } } } },
+        courses: {
+          select: {
+            courseId: true,
+            creditsOverride: true,
+            course: { select: { id: true, code: true, title: true, credits: true, active: true } },
+          },
+        },
       },
     });
     const children = new Map<string, string[]>();
@@ -201,111 +300,53 @@ export async function mutateRequirementSlot(
       throw new HttpError(409, `This selection exceeds the ${slot.requirement.maxCredits}-credit maximum.`);
     }
 
-    const majorCatalog = catalogPrograms.find((program) => program.id.toLowerCase() === majorId);
-    if (!majorCatalog) throw new HttpError(400, "The plan has no valid major program.");
-    const [terms, prerequisites, completed, transfers] = await Promise.all([
-      tx.academicTerm.findMany({
-        where: { universityId: majorCatalog.universityId },
-        select: { code: true, name: true, startsOn: true },
-        orderBy: { startsOn: "asc" },
-      }) ?? [],
+    const [prerequisites, completed, transfers] = await Promise.all([
       tx.coursePrerequisite.findMany({
         where: { courseId: { in: requestedCourseIds } },
-        select: { courseId: true, prerequisiteCourseId: true, type: true, groupNumber: true, isAlternative: true },
+        select: { courseId: true, prerequisiteCourseId: true, type: true },
       }) ?? [],
       tx.completedCourse.findMany({ where: { userId }, select: { courseId: true } }) ?? [],
       tx.transferCourse.findMany({ where: { userId }, select: { courseId: true } }) ?? [],
     ]);
-    const catalogTerms = terms
-      .map((term) => ({ key: catalogTermKey(term), startsOn: term.startsOn }))
-      .filter((term) => Number.isFinite(rankTerm(term.key)))
-      .sort((left, right) => +left.startsOn - +right.startsOn || left.key.localeCompare(right.key))
-      .filter((term) => (!plan.startTerm || rankTerm(term.key) >= rankTerm(plan.startTerm))
-        && (!plan.endTerm || rankTerm(term.key) <= rankTerm(plan.endTerm)));
-    const validTerms = catalogTerms.length
-      ? catalogTerms
-      : planRangeTerms(plan.startTerm, plan.endTerm);
-    const termIndexes = new Map(validTerms.map((term, index) => [term.key, index]));
-    const satisfiedBefore = new Set([...completed, ...transfers].map((course) => course.courseId));
+    const satisfiedBefore = new Set([
+      ...completed,
+      ...transfers,
+      ...plan.courses.filter((course) => Boolean(course.termKey)),
+    ].map((course) => course.courseId));
     const currentCourses = [...plan.courses];
     const plannedCourses = [];
     for (const candidate of selectedCandidates) {
       const existing = currentCourses.find((course) => course.courseId === candidate.courseId);
-      const existingTermKey = existing?.termKey ?? "";
-      if (existing && existingTermKey) assertTermBoundary(existingTermKey, plan.startTerm, plan.endTerm);
-      const plannedTerms = new Map(currentCourses.map((course) => [course.courseId, course.termKey]));
-      const candidatePrerequisites = prerequisites.filter((prerequisite) =>
-        prerequisite.courseId === candidate.courseId
-        || (requestedCourseIds.length === 1 && !("courseId" in prerequisite)),
-      );
-      const prerequisiteGroups = new Map<string, typeof candidatePrerequisites>();
-      for (const prerequisite of candidatePrerequisites) {
-        const groupKey = `${prerequisite.type}:${prerequisite.groupNumber}`;
-        const group = prerequisiteGroups.get(groupKey) ?? [];
-        group.push(prerequisite);
-        prerequisiteGroups.set(groupKey, group);
-      }
-      let earliestTermIndex = 0;
-      for (const group of prerequisiteGroups.values()) {
-        const alternatives = group.some((prerequisite) => prerequisite.isAlternative);
-        const prerequisiteIndexes = group.map((prerequisite) => {
-          if (satisfiedBefore.has(prerequisite.prerequisiteCourseId)) return -1;
-          const prerequisiteTerm = plannedTerms.get(prerequisite.prerequisiteCourseId);
-          const termIndex = prerequisiteTerm ? termIndexes.get(prerequisiteTerm) : undefined;
-          if (termIndex === undefined) return undefined;
-          return prerequisite.type === "COREQUISITE" ? termIndex : termIndex + 1;
-        });
-        const requiredIndex = alternatives
-          ? prerequisiteIndexes.filter((index): index is number => index !== undefined).sort((left, right) => left - right)[0]
-          : prerequisiteIndexes.every((index) => index !== undefined)
-            ? Math.max(...(prerequisiteIndexes as number[]))
-            : undefined;
-        if (requiredIndex === undefined) {
-          throw new HttpError(409, "A selected course has an unmet prerequisite or corequisite for its assigned semester.");
-        }
-        earliestTermIndex = Math.max(earliestTermIndex, requiredIndex);
-      }
-
-      let termKey = existingTermKey;
       if (!existing) {
-        const loads = validTerms.map((term) => currentCourses
-          .filter((course) => course.termKey === term.key)
-          .reduce((sum, course) => sum + course.course.credits, 0));
-        const credits = candidate.creditsOverride ?? candidate.course.credits;
-        const eligible = loads.map((load, index) => ({ load, index }))
-          .filter(({ load, index }) => index >= earliestTermIndex && load + credits <= 18);
-        const preferred = eligible.find(({ load }) => load + credits >= 12 && load + credits <= 15);
-        const placement = preferred ?? eligible[0];
-        if (!placement) {
-          throw new HttpError(409, "No valid semester can fit the selected courses after their prerequisites without exceeding 18 credits.");
-        }
-        termKey = validTerms[placement.index]!.key;
-      }
-      const selectedTermIndex = termIndexes.get(termKey);
-      if (selectedTermIndex === undefined || selectedTermIndex < earliestTermIndex) {
-        throw new HttpError(409, "A selected course cannot be placed after its prerequisites within this plan's semester range.");
-      }
-
-      let plannedCourse = existing;
-      if (!plannedCourse) {
-        plannedCourse = await tx.plannedCourse.create({
+        const plannedCourse = await tx.plannedCourse.create({
           data: {
             planId,
             courseId: candidate.courseId,
-            termKey,
+            termKey: null,
             sequence: Math.max(-1, ...currentCourses.map((course) => course.sequence)) + 1,
           },
           select: { id: true, planId: true, courseId: true, termKey: true, sequence: true, notes: true, course: true },
         });
-        currentCourses.push({ courseId: candidate.courseId, sequence: plannedCourse.sequence, termKey, course: { credits: candidate.course.credits } });
-      } else {
-        plannedCourse = await tx.plannedCourse.findUniqueOrThrow({
-          where: { planId_courseId: { planId, courseId: candidate.courseId } },
-          select: { id: true, planId: true, courseId: true, termKey: true, sequence: true, notes: true, course: true },
+        currentCourses.push({
+          courseId: candidate.courseId,
+          sequence: plannedCourse.sequence,
+          termKey: null,
+          course: candidate.course,
         });
+        plannedCourses.push(plannedCourse);
+      } else {
+        plannedCourses.push(existing);
       }
-      plannedCourses.push(plannedCourse);
     }
+    await tx.planCourseDependency.createMany({
+      data: prerequisites.map((prerequisite) => ({
+        planId, courseId: prerequisite.courseId, prerequisiteCourseId: prerequisite.prerequisiteCourseId,
+        type: prerequisite.type,
+        status: satisfiedBefore.has(prerequisite.prerequisiteCourseId) ? "SATISFIED" : "UNRESOLVED",
+        message: satisfiedBefore.has(prerequisite.prerequisiteCourseId) ? null : "Awaiting prerequisite scheduling.",
+      })),
+      skipDuplicates: true,
+    });
     await tx.planRequirementSlotCourse.deleteMany({ where: { slotId } });
     await tx.planRequirementSlotCourse.createMany({
       data: selectedCandidates.map((candidate) => ({ slotId, courseId: candidate.courseId })),
@@ -316,7 +357,7 @@ export async function mutateRequirementSlot(
       data: {
         selectedCourseId: selectedCandidates[0]!.courseId,
         status: "SELECTED",
-        termKey: plannedCourses[0]?.termKey ?? slot.termKey,
+        termKey: null,
       },
       include: { requirement: true, selectedCourse: true, courseLinks: { include: { course: true } } },
     });
@@ -386,11 +427,16 @@ export async function mutateRequirementSlot(
         if (nestedSlotData.length) await tx.planRequirementSlot.createMany({ data: nestedSlotData, skipDuplicates: true });
       }
     }
+    const openSlotCount = await tx.planRequirementSlot.count({ where: { planId, status: "OPEN" } });
+    const majorCatalog = catalogPrograms.find((program) => program.id.toLowerCase() === majorId);
+    const warnings = openSlotCount === 0 && majorCatalog
+      ? await scheduleResolvedChoices(tx, { ...plan, courses: currentCourses }, majorCatalog.universityId, userId)
+      : [];
     const requirementSlots = await tx.planRequirementSlot.findMany({
       where: { planId },
       orderBy: [{ sequence: "asc" }, { id: "asc" }],
       include: { requirement: true, selectedCourse: true, courseLinks: { include: { course: true } } },
     }) ?? [];
-    return { slot: updated, plannedCourse: plannedCourses[0] ?? null, plannedCourses, requirementSlots };
+    return { slot: updated, plannedCourse: plannedCourses[0] ?? null, plannedCourses, requirementSlots, warnings };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }

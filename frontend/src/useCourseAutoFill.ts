@@ -3,7 +3,7 @@ import type { AutoFillProposal } from "./api/client";
 
 type AutoFillWorkspace = {
   previewAutoFill: (planId: string) => Promise<AutoFillProposal>;
-  applyAutoFill: (planId: string) => Promise<AutoFillProposal>;
+  applyAutoFill: (planId: string, expectedVersion?: string) => Promise<AutoFillProposal>;
 };
 
 function message(error: unknown) {
@@ -46,7 +46,7 @@ export function useCourseAutoFill(planId: string | null, workspace: AutoFillWork
     setError(null);
     try {
       const counts = proposal && { courses: proposal.requiredCourses.length, slots: proposal.slots.length };
-      setProposal(await workspace.applyAutoFill(planId));
+      setProposal(await workspace.applyAutoFill(planId, proposal?.version));
       setAppliedCounts(counts ?? null);
       setApplied(true);
     } catch (reason) {

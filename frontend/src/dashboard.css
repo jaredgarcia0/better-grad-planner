@@ -506,9 +506,6 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   overflow-x: visible;
 }
-.dashboard .dashboard-widget .term-grid--unscheduled {
-  grid-template-columns: minmax(0, 1fr);
-}
 .dashboard
   .dashboard-widget
   :is(
@@ -561,9 +558,6 @@
 @container dashboard-cell (max-width: 760px) {
   .dashboard .dashboard-widget .term-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .dashboard .dashboard-widget .term-grid--unscheduled {
-    grid-template-columns: minmax(0, 1fr);
   }
   .dashboard .dashboard-widget .planner-header {
     flex-wrap: wrap;

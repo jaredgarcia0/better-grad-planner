@@ -121,6 +121,8 @@ export type AutoFillProposal = {
   /** Planned courses that already satisfy a required path or choice group. */
   existingCourseIds: string[];
   unresolved: UnresolvedRequirement[];
+  /** Present after scheduling; includes existing and generated course load. */
+  termCredits?: { termKey: string; credits: number }[];
 };
 
 const key = (id: string) => id.toLowerCase();

@@ -85,6 +85,33 @@ describe("course auto-fill routes", () => {
     expect(prismaMocks.plannedCourse.createMany).not.toHaveBeenCalled();
   });
 
+  it("reports retained slots from no-longer-selected programs for review", async () => {
+    const oldProgramId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const oldRequirementId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    prismaMocks.degreePlan.findFirst.mockResolvedValue(plan({
+      requirementSlots: [{
+        id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        requirementId: oldRequirementId,
+        sequence: 0,
+        status: "SELECTED",
+        selectedCourseId: testIds.course,
+        requirement: { name: "Former minor elective", programId: oldProgramId },
+      }],
+    }));
+
+    const response = await request(app).post(`/api/plans/${planId}/auto-fill/preview`).set("Cookie", cookie).send({});
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.staleSlots).toEqual([{
+      id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      requirementId: oldRequirementId,
+      sequence: 0,
+      requirementName: "Former minor elective",
+      programId: oldProgramId,
+      status: "SELECTED",
+    }]);
+  });
+
   it("applies missing courses and slots in one serializable transaction without replacing user work", async () => {
     prismaMocks.requirementGroup.findMany.mockResolvedValue([
       requiredGroup(),

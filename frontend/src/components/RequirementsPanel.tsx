@@ -5,6 +5,7 @@ import {
   getMajorGeneralEducation,
   getProgramRequirementTree,
   Program,
+  PlanRequirementSlot,
   RequirementNode,
 } from "../api/client";
 import { getCourseStatusLabel, type CourseStatus } from "../courseStatus";
@@ -215,6 +216,7 @@ export function RequirementsPanel({
   autoFill,
   autoFillLoading,
   onOpenAutoFill,
+  requirementSlots,
 }: {
   programs: PlanProgram[];
   plannedCourses: PlannedCourse[];
@@ -223,6 +225,7 @@ export function RequirementsPanel({
   autoFill: AutoFillControls;
   autoFillLoading: boolean;
   onOpenAutoFill: () => void;
+  requirementSlots: PlanRequirementSlot[];
 }) {
   const [programRequirements, setProgramRequirements] = useState<
     ProgramRequirements[]
@@ -332,6 +335,16 @@ export function RequirementsPanel({
         </button>
         {!canAutoFill && <p className="muted">Sign in to auto-fill from the catalog.</p>}
       </div>
+      {requirementSlots.length > 0 && (
+        <div className="requirement-choice-summary">
+          <span>
+            {requirementSlots.filter((slot) => slot.status === "OPEN").length} choice{requirementSlots.filter((slot) => slot.status === "OPEN").length === 1 ? "" : "s"} still need attention
+          </span>
+          <button className="text-button" type="button" onClick={onOpenAutoFill}>
+            Review choices
+          </button>
+        </div>
+      )}
       {autoFill.error && <p className="error-message" role="alert">{autoFill.error}</p>}
       {tabs.length > 0 && (
         <div

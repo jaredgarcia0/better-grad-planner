@@ -117,12 +117,12 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     return (await previewCourseAutoFill(id)).data;
   }
 
-  function applyAutoFill(id: string) {
+  function applyAutoFill(id: string, expectedVersion?: string) {
     return enqueue(async () => {
       if (!authenticated) throw new Error("Sign in to auto-fill courses from the catalog.");
       const currentPlan = plansRef.current.find((plan) => plan.id === id);
       if (!currentPlan) throw new Error("This plan could not be found. Reload your plans and try again.");
-      const result = await applyCourseAutoFill(id);
+      const result = await applyCourseAutoFill(id, expectedVersion);
       const generatedCourses = result.data.courses.map((entry) => ({
         ...entry.course,
         termId: entry.termKey ?? "",

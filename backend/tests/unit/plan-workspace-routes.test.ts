@@ -16,6 +16,7 @@ const snapshot = () => ({
   name: "My plan", programId: testIds.program,
   programs: [{ programId: testIds.program, role: "MAJOR" }],
   startTerm: "fall-2026", endTerm: "spring-2027", notes: "",
+  planningSeasons: ["winter", "spring"],
   dashboardLayout: null,
   courses: [{ courseId: testIds.course, termKey: "fall-2026" }],
 });

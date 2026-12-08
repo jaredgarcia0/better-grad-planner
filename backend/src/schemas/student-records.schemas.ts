@@ -46,7 +46,11 @@ const updateSchema = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
 
 export const idParamsSchema = z.object({ id: uuidSchema });
 export const autoFillParamsSchema = z.object({ id: uuidSchema });
-export const autoFillRequestSchema = z.strictObject({});
+export const autoFillRequestSchema = z.strictObject({
+  // A preview version prevents a confirmation from applying against a plan
+  // whose program selections were changed in another tab.
+  expectedVersion: z.string().datetime().optional(),
+});
 export const planIdParamsSchema = z.object({ planId: uuidSchema });
 export const requirementSlotParamsSchema = z.object({ planId: uuidSchema, slotId: uuidSchema });
 export const requirementSlotMutationSchema = z.union([

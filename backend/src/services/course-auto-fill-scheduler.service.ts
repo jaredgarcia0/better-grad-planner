@@ -21,9 +21,12 @@ export type CourseAutoFillScheduleInput = {
   terms: readonly SchedulerTerm[];
   startTerm?: string | null;
   endTerm?: string | null;
+  planningSeasons?: readonly ("winter" | "spring" | "fall")[];
   existingCourses: readonly ScheduledPlanCourse[];
   completedCourseIds?: readonly string[];
   prerequisiteEdges?: readonly PrerequisiteEdge[];
+  /** Selected slot courses already persisted on the plan but still awaiting scheduling. */
+  pendingCourses?: readonly ProposedCourse[];
 };
 
 const courseKey = (id: string) => id.toLowerCase();
@@ -47,8 +50,19 @@ export function scheduleCourseAutoFill(input: CourseAutoFillScheduleInput): Auto
     .filter((term) => Number.isFinite(termRank(term.key)))
     .sort((a, b) => +a.startsOn - +b.startsOn || a.key.localeCompare(b.key))
     .filter((term) => (!input.startTerm || termRank(term.key) >= termRank(input.startTerm))
-      && (!input.endTerm || termRank(term.key) <= termRank(input.endTerm)));
+      && (!input.endTerm || termRank(term.key) <= termRank(input.endTerm)))
+    .filter((term) => !input.planningSeasons || input.planningSeasons.includes(term.key.split("-")[0] as "winter" | "spring" | "fall"));
   const unresolved = [...input.proposal.unresolved];
+  // An unresolved choice must not reserve a term or schedule partial work.
+  // The final selection pass schedules the complete resolved course set.
+  if (input.proposal.slots.length) {
+    return {
+      ...input.proposal,
+      requiredCourses: input.proposal.requiredCourses.map((course) => ({ ...course, termKey: "" })),
+      slots: input.proposal.slots.map((slot) => ({ ...slot, termKey: "" })),
+      termCredits: [],
+    };
+  }
   if (!terms.length && (input.proposal.requiredCourses.length || input.proposal.slots.length)) {
     return {
       ...input.proposal,
@@ -65,12 +79,26 @@ export function scheduleCourseAutoFill(input: CourseAutoFillScheduleInput): Auto
     loads[index] += course.credits;
     placed.set(courseKey(course.courseId), index);
   }
+  loads.forEach((load, index) => {
+    if (load > 18) {
+      unresolved.push(issue("SCHEDULING_CONFLICT", `${terms[index]!.key} already contains ${load} credits; auto-fill cannot schedule into an over-cap term.`));
+    }
+  });
   const completed = new Set((input.completedCourseIds ?? []).map(courseKey));
-  const existing = new Set(input.existingCourses.map((course) => courseKey(course.courseId)));
+  // Only explicit pending courses are awaiting this complete scheduling pass.
+  // Other unassigned existing courses remain dependency conflicts.
+  const pendingCourseIds = new Set((input.pendingCourses ?? []).map((course) => courseKey(course.course.id)));
+  const existing = new Set(input.existingCourses
+    .filter((course) => Boolean(course.termKey) || !pendingCourseIds.has(courseKey(course.courseId)))
+    .map((course) => courseKey(course.courseId)));
   const satisfied = new Set([...completed, ...existing]);
 
   const allCourses = new Map<string, ProposedCourse>();
   input.proposal.requiredCourses.forEach((course) => allCourses.set(courseKey(course.course.id), { ...course, requirementIds: [...course.requirementIds] }));
+  input.pendingCourses?.forEach((course) => {
+    const id = courseKey(course.course.id);
+    if (!allCourses.has(id)) allCourses.set(id, { ...course, requirementIds: [...course.requirementIds] });
+  });
   const edgesByCourse = new Map<string, PrerequisiteEdge[]>();
   for (const edge of input.prerequisiteEdges ?? []) {
     const key = courseKey(edge.courseId);
@@ -86,7 +114,7 @@ export function scheduleCourseAutoFill(input: CourseAutoFillScheduleInput): Auto
     const course = pending.pop()!;
     const edges = edgesByCourse.get(courseKey(course.course.id)) ?? [];
     const groups = new Map<number, PrerequisiteEdge[]>();
-    edges.filter((edge) => edge.type === "PREREQUISITE").forEach((edge) => {
+    edges.forEach((edge) => {
       const group = groups.get(edge.groupNumber) ?? [];
       group.push(edge);
       groups.set(edge.groupNumber, group);
@@ -150,29 +178,52 @@ export function scheduleCourseAutoFill(input: CourseAutoFillScheduleInput): Auto
   [...allCourses.values()].sort((a, b) => a.course.id.localeCompare(b.course.id)).forEach(visit);
 
   const scheduled = new Map<string, string>();
+  // Fifteen credits is the normal target. Relax only when the complete
+  // workload cannot fit in the available calendar at that target; the hard
+  // 18-credit ceiling is still enforced for every individual term below.
+  const selectedCredits = [...allCourses.values()]
+    .filter((course) => !satisfied.has(courseKey(course.course.id)))
+    .reduce((sum, course) => sum + course.course.credits, 0);
+  const maxCreditsPerTerm = loads.reduce((sum, load) => sum + load, 0) + selectedCredits > terms.length * 15
+    ? 18
+    : 15;
   for (const course of order) {
     const key = courseKey(course.course.id);
     if (satisfied.has(key) || cyclic.has(key)) continue;
     let earliest = 0;
     let hasUnscheduledPrerequisite = false;
+    let corequisiteTerm: number | undefined;
     for (const prerequisiteId of dependencies(course)) {
       const prerequisiteKey = courseKey(prerequisiteId);
       const prerequisiteIndex = placed.get(prerequisiteKey);
       if (prerequisiteIndex !== undefined) earliest = Math.max(earliest, prerequisiteIndex + 1);
       else if (existing.has(prerequisiteKey) && !completed.has(prerequisiteKey)) hasUnscheduledPrerequisite = true;
     }
+    for (const edge of (edgesByCourse.get(key) ?? []).filter((edge) => edge.type === "COREQUISITE")) {
+      const index = placed.get(courseKey(edge.prerequisiteCourse.id));
+      if (index === undefined) continue;
+      if (corequisiteTerm !== undefined && corequisiteTerm !== index) {
+        unresolved.push(issue("SCHEDULING_CONFLICT", `${course.course.code} has corequisites assigned to different terms.`));
+        hasUnscheduledPrerequisite = true;
+        break;
+      }
+      corequisiteTerm = index;
+    }
     if (hasUnscheduledPrerequisite) {
       unresolved.push(issue("SCHEDULING_CONFLICT", `${course.course.code} depends on a planned prerequisite with no assigned term.`));
       continue;
     }
     const eligible = loads.map((load, termIndex) => ({ load, termIndex }))
-      .filter(({ load, termIndex }) => termIndex >= earliest && load + course.course.credits <= 18);
+      .filter(({ load, termIndex }) => termIndex >= earliest
+        && (corequisiteTerm === undefined || termIndex === corequisiteTerm)
+        && load + course.course.credits <= maxCreditsPerTerm
+        && load + course.course.credits <= 18);
     // Preserve chronological feasibility, but use a term that reaches the
     // preferred 12–15 credit band when one is available.
     const preferred = eligible.find(({ load }) => load + course.course.credits >= 12 && load + course.course.credits <= 15);
     const index = (preferred ?? eligible[0])?.termIndex ?? -1;
     if (index < 0) {
-      unresolved.push(issue("SCHEDULING_CONFLICT", `No term can fit ${course.course.code} after its prerequisites without exceeding 18 credits.`));
+      unresolved.push(issue("SCHEDULING_CONFLICT", `No term can fit ${course.course.code} after its prerequisites without exceeding ${maxCreditsPerTerm} credits.`));
       continue;
     }
     loads[index] += course.course.credits;
@@ -187,7 +238,7 @@ export function scheduleCourseAutoFill(input: CourseAutoFillScheduleInput): Auto
   }));
   const slots: ProposedRequirementSlot[] = input.proposal.slots.map((slot) => {
     const reservedCredits = Math.max(...slot.candidates.map((candidate) => candidate.creditsOverride ?? candidate.course.credits));
-    const index = loads.findIndex((load) => load + reservedCredits <= 18);
+    const index = loads.findIndex((load) => load + reservedCredits <= maxCreditsPerTerm && load + reservedCredits <= 18);
     if (index < 0) {
       unresolved.push(issue("SCHEDULING_CONFLICT", `No term can reserve space for the “${slot.requirementName}” choice.`, slot.requirementId));
       return { ...slot, termKey: "" };
@@ -195,5 +246,11 @@ export function scheduleCourseAutoFill(input: CourseAutoFillScheduleInput): Auto
     loads[index] += reservedCredits;
     return { ...slot, termKey: terms[index]!.key };
   });
-  return { requiredCourses, slots, existingCourseIds: input.proposal.existingCourseIds, unresolved };
+  return {
+    requiredCourses,
+    slots,
+    existingCourseIds: input.proposal.existingCourseIds,
+    unresolved,
+    termCredits: terms.map((term, index) => ({ termKey: term.key, credits: loads[index]! })),
+  };
 }

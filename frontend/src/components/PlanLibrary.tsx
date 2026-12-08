@@ -19,6 +19,7 @@ export type GraduationPlan = {
   minor: Program | null;
   startTerm: string;
   endTerm: string;
+  planningSeasons: ("winter" | "spring" | "fall")[];
   courses: PlannedCourse[];
   /** Catalog-backed choices created by auto-fill. Kept separate from real courses. */
   requirementSlots?: PlanRequirementSlot[];
@@ -60,6 +61,12 @@ export function normalizeGraduationPlan(plan: Omit<GraduationPlan, "programs" | 
     minor: programs.find(({ role }) => role === "MINOR")?.program ?? null,
     startTerm: typeof plan.startTerm === "string" ? plan.startTerm : "",
     endTerm: typeof plan.endTerm === "string" ? plan.endTerm : "",
+    planningSeasons: (() => {
+      const seasons = Array.isArray(plan.planningSeasons)
+        ? plan.planningSeasons.filter((season): season is "winter" | "spring" | "fall" => ["winter", "spring", "fall"].includes(season))
+        : [];
+      return seasons.length === 2 && new Set(seasons).size === 2 ? seasons : ["winter", "spring"];
+    })(),
     notes: typeof plan.notes === "string" ? plan.notes : "",
     dashboardLayout: normalizeDashboardLayout(plan.dashboardLayout),
   };
@@ -383,6 +390,9 @@ export function PlanSetup({
   const [endTerm, setEndTerm] = useState(
     initialPlan?.endTerm ?? defaultTerms.endTerm,
   );
+  const [planningSeasons, setPlanningSeasons] = useState<("winter" | "spring" | "fall")[]>(
+    initialPlan?.planningSeasons ?? ["winter", "spring"],
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const terms = listPlanTerms();
@@ -397,6 +407,10 @@ export function PlanSetup({
     }
     if (!name.trim()) {
       setFormError("Give this plan a name so you can find it later.");
+      return;
+    }
+    if (planningSeasons.length !== 2) {
+      setFormError("Choose exactly two semesters to include each year.");
       return;
     }
     if (
@@ -420,6 +434,7 @@ export function PlanSetup({
         minor: programs.find(({ role }) => role === "MINOR")?.program ?? null,
         startTerm,
         endTerm,
+        planningSeasons,
         courses: initialPlan?.courses ?? [],
         dashboardLayout: normalizeDashboardLayout(initialPlan?.dashboardLayout),
       });
@@ -556,6 +571,17 @@ export function PlanSetup({
                 </select>
               </label>
             </div>
+            <fieldset className="planning-seasons">
+              <legend>Semesters to plan each year</legend>
+              <p>Select exactly two.</p>
+              {(["winter", "spring", "fall"] as const).map((season) => (
+                <label key={season}>
+                  <input type="checkbox" checked={planningSeasons.includes(season)} onChange={() => setPlanningSeasons((current) =>
+                    current.includes(season) ? current.filter((item) => item !== season) : current.length < 2 ? [...current, season] : current)} />
+                  {season[0]!.toUpperCase() + season.slice(1)}
+                </label>
+              ))}
+            </fieldset>
           </div>
           {formError && (
             <p className="error-message setup-error">{formError}</p>

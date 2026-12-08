@@ -30,12 +30,72 @@ describe("scheduleCourseAutoFill", () => {
     expect(result.requiredCourses.map((item) => item.termKey)).toEqual(["fall-2026", "winter-2027"]);
   });
 
+  it("places a corequisite in the same term when it is already scheduled", () => {
+    const result = scheduleCourseAutoFill({
+      proposal: proposal([ids.a]),
+      terms,
+      existingCourses: [{ courseId: ids.b, credits: 3, termKey: "fall-2026" }],
+      prerequisiteEdges: [{
+        courseId: ids.a,
+        prerequisiteCourse: course(ids.b, "CS 102", 3),
+        type: "COREQUISITE",
+        groupNumber: 0,
+        isAlternative: false,
+      }],
+    });
+
+    expect(result.requiredCourses[0]!.termKey).toBe("fall-2026");
+    expect(result.termCredits).toContainEqual({ termKey: "fall-2026", credits: 6 });
+  });
+
   it("keeps existing assignments and never exceeds the 18-credit limit", () => {
     const result = scheduleCourseAutoFill({
       proposal: proposal([ids.a]), terms,
       existingCourses: [{ courseId: ids.b, credits: 16, termKey: "fall-2026" }],
     });
 
+    expect(result.requiredCourses[0]!.termKey).toBe("winter-2027");
+  });
+
+  it("keeps generated work at 15 credits per selected semester when the range can fit it", () => {
+    const result = scheduleCourseAutoFill({
+      proposal: {
+        requiredCourses: [ids.a, ids.b, "33333333-3333-4333-8333-333333333335", "33333333-3333-4333-8333-333333333336"]
+          .map((id, index) => ({ course: course(id, `CS ${index + 1}`, 4), requirementIds: [] })),
+        slots: [], existingCourseIds: [], unresolved: [],
+      },
+      terms,
+      existingCourses: [],
+    });
+    expect(result.requiredCourses.filter((item) => item.termKey === "fall-2026")).toHaveLength(3);
+    expect(result.requiredCourses.filter((item) => item.termKey === "winter-2027")).toHaveLength(1);
+  });
+
+  it("uses up to 18 credits only when the selected workload cannot fit at 15", () => {
+    const result = scheduleCourseAutoFill({
+      proposal: {
+        requiredCourses: [ids.a, ids.b, "33333333-3333-4333-8333-333333333335", "33333333-3333-4333-8333-333333333336"]
+          .map((id, index) => ({ course: course(id, `CS ${index + 1}`, 8), requirementIds: [] })),
+        slots: [], existingCourseIds: [], unresolved: [],
+      },
+      terms,
+      existingCourses: [],
+    });
+    expect(result.requiredCourses.filter((item) => item.termKey === "fall-2026")).toHaveLength(2);
+    expect(result.requiredCourses.filter((item) => item.termKey === "winter-2027")).toHaveLength(2);
+  });
+
+  it("schedules only the two semesters selected for the plan", () => {
+    const result = scheduleCourseAutoFill({
+      proposal: proposal([ids.a]),
+      terms: [
+        { key: "winter-2027", startsOn: new Date("2027-01-01") },
+        { key: "spring-2027", startsOn: new Date("2027-05-01") },
+        { key: "fall-2027", startsOn: new Date("2027-09-01") },
+      ],
+      planningSeasons: ["winter", "fall"],
+      existingCourses: [],
+    });
     expect(result.requiredCourses[0]!.termKey).toBe("winter-2027");
   });
 
@@ -51,7 +111,7 @@ describe("scheduleCourseAutoFill", () => {
     expect(result.unresolved).toEqual(expect.arrayContaining([expect.objectContaining({ code: "SCHEDULING_CONFLICT" })]));
   });
 
-  it("assigns choice slots while reserving their maximum candidate credits", () => {
+  it("does not assign courses or reserve terms while choices remain open", () => {
     const result = scheduleCourseAutoFill({
       proposal: {
         ...proposal([]),
@@ -65,7 +125,7 @@ describe("scheduleCourseAutoFill", () => {
       existingCourses: [{ courseId: "existing", credits: 14, termKey: "fall-2026" }],
     });
 
-    expect(result.slots[0]!.termKey).toBe("winter-2027");
+    expect(result.slots[0]!.termKey).toBe("");
   });
 
   it("reports an actionable conflict instead of silently assigning an empty term", () => {
