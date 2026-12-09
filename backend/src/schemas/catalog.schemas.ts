@@ -123,7 +123,7 @@ export const listRequirementsSchema = paginatedQuerySchema.extend({
   requirementType: requirementTypeSchema.optional(),
   operator: operatorSchema.optional(),
 });
-export const createRequirementSchema = z.object({
+const requirementFields = {
   programId: uuidSchema,
   parentId: uuidSchema.nullable().optional(),
   name: requiredStringSchema,
@@ -135,8 +135,28 @@ export const createRequirementSchema = z.object({
   maxCourses: optionalIntegerSchema,
   minCredits: optionalCreditsSchema,
   maxCredits: optionalCreditsSchema,
-});
-export const updateRequirementSchema = updateSchema(createRequirementSchema);
+};
+const validateRequirementBounds = (value: {
+  minCourses?: number | null;
+  maxCourses?: number | null;
+  minCredits?: number | null;
+  maxCredits?: number | null;
+}, context: z.RefinementCtx) => {
+  if (value.minCourses != null && value.minCourses < 1) {
+    context.addIssue({ code: "custom", path: ["minCourses"], message: "minCourses must be at least 1." });
+  }
+  if (value.maxCourses != null && value.maxCourses < 1) {
+    context.addIssue({ code: "custom", path: ["maxCourses"], message: "maxCourses must be at least 1." });
+  }
+  if (value.minCourses != null && value.maxCourses != null && value.minCourses > value.maxCourses) {
+    context.addIssue({ code: "custom", path: ["maxCourses"], message: "maxCourses must be at least minCourses." });
+  }
+  if (value.minCredits != null && value.maxCredits != null && value.minCredits > value.maxCredits) {
+    context.addIssue({ code: "custom", path: ["maxCredits"], message: "maxCredits must be at least minCredits." });
+  }
+};
+export const createRequirementSchema = z.object(requirementFields).superRefine(validateRequirementBounds);
+export const updateRequirementSchema = updateSchema(z.object(requirementFields)).superRefine(validateRequirementBounds);
 
 export const listCoursesSchema = paginatedQuerySchema.extend({
   q: queryStringSchema,

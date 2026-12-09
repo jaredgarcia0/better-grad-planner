@@ -16,6 +16,7 @@ type PlanBoardProps = {
   onPlace: (course: Course, termId: string) => void;
   startTerm: string;
   endTerm: string;
+  planningSeasons: ("winter" | "spring" | "fall")[];
   prerequisiteIssues: Record<string, string[]>;
   onShowPrerequisiteIssue: (course: PlannedCourse) => void;
   onShowCourseDetails: (course: PlannedCourse) => void;
@@ -42,6 +43,7 @@ export function PlanBoard({
   onPlace,
   startTerm,
   endTerm,
+  planningSeasons,
   prerequisiteIssues,
   onShowPrerequisiteIssue,
   onShowCourseDetails,
@@ -124,7 +126,9 @@ export function PlanBoard({
     : allTerms.length - 1;
   const endIndex = endMatch < startIndex ? startIndex : endMatch;
   const availableTermIds = new Set(
-    allTerms.slice(startIndex, endIndex + 1).map((term) => term.id),
+    allTerms.slice(startIndex, endIndex + 1)
+      .filter((term) => planningSeasons.includes(term.id.split("-")[0] as "winter" | "spring" | "fall"))
+      .map((term) => term.id),
   );
   const availableYears = plannerYears
     .map((year) => ({

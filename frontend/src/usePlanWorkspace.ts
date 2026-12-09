@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { deleteDegreePlan } from "./api/client";
+import { applyCourseAutoFill, deleteDegreePlan, mutateRequirementSlot, previewCourseAutoFill, type RequirementSlotMutation } from "./api/client";
 import type { GraduationPlan } from "./components/PlanLibrary";
+import { normalizeCourseStatus } from "./courseStatus";
 import { importedLocalPlanIds, loadLocalPlans, loadRemotePlans, markLocalPlanImported, saveLocalPlans, saveRemotePlan } from "./planRepository";
 
 function message(error: unknown) {
@@ -111,6 +112,61 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     });
   }
 
+  async function previewAutoFill(id: string) {
+    if (!authenticated) throw new Error("Sign in to auto-fill courses from the catalog.");
+    return (await previewCourseAutoFill(id)).data;
+  }
+
+  function applyAutoFill(id: string, expectedVersion?: string) {
+    return enqueue(async () => {
+      if (!authenticated) throw new Error("Sign in to auto-fill courses from the catalog.");
+      const currentPlan = plansRef.current.find((plan) => plan.id === id);
+      if (!currentPlan) throw new Error("This plan could not be found. Reload your plans and try again.");
+      const result = await applyCourseAutoFill(id, expectedVersion);
+      const generatedCourses = result.data.courses.map((entry) => ({
+        ...entry.course,
+        termId: entry.termKey ?? "",
+        status: normalizeCourseStatus(entry.status),
+      }));
+      // The server is authoritative for generated courses. Keep client-only
+      // presentation state and resolved program details already in memory.
+      publish(plansRef.current.map((plan) => plan.id === id
+        ? {
+          ...plan,
+          courses: generatedCourses,
+          requirementSlots: result.data.requirementSlots ?? plan.requirementSlots ?? [],
+        }
+        : plan));
+      return result.proposal;
+    });
+  }
+
+  async function updateRequirementSlot(id: string, slotId: string, mutation: RequirementSlotMutation) {
+    if (!authenticated) throw new Error("Sign in to update catalog requirements.");
+    const result = await mutateRequirementSlot(id, slotId, mutation);
+    publish(plansRef.current.map((plan) => {
+      if (plan.id !== id) return plan;
+      const returnedCourses = result.data.plannedCourses ?? (result.data.plannedCourse ? [result.data.plannedCourse] : []);
+      const courses = [...plan.courses];
+      for (const planned of returnedCourses) {
+        if (!courses.some((course) => course.id === planned.course.id)) {
+          courses.push({
+            ...planned.course,
+            termId: planned.termKey ?? "",
+            status: normalizeCourseStatus("status" in planned ? planned.status : undefined),
+          });
+        }
+      }
+      return {
+        ...plan,
+        courses,
+        requirementSlots: result.data.requirementSlots ?? (plan.requirementSlots ?? []).map((slot) =>
+          slot.id === slotId ? result.data.slot : slot),
+      };
+    }));
+    return result.data;
+  }
+
   function deletePlan(id: string) {
     return enqueue(async () => {
       if (!workspaceId) return;
@@ -149,6 +205,6 @@ export function usePlanWorkspace(workspaceId: string | null, authenticated: bool
     localPlanCount: localCandidates.length,
     reload: () => setLoadAttempt((attempt) => attempt + 1),
     dismissSaveError: () => setSaveError(null),
-    savePlan, updatePlan, deletePlan, importLocalPlans,
+    savePlan, updatePlan, updateRequirementSlot, deletePlan, importLocalPlans, previewAutoFill, applyAutoFill,
   };
 }

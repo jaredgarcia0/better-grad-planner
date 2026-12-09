@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requiredStringSchema, uuidSchema } from "../utils/parse.js";
+import { integerSchema, requiredStringSchema, uuidSchema } from "../utils/parse.js";
 
 export const dashboardColumnCounts = {
   full: 1,
@@ -60,6 +60,18 @@ export const dashboardLayoutSchema = z.strictObject({
 export const requirementLayoutSchema = z.array(z.enum(["major", "general", "electives"])).max(3);
 export const termKeySchema = z.string().regex(/^(?:|(fall|winter|spring)-\d{4})$/)
   .refine((value) => value === value.trim(), "Terms must not contain surrounding whitespace.");
+const requirementSlotStatusSchema = z.enum(["OPEN", "SELECTED", "DISMISSED"]);
+const requirementSlotSourceSchema = z.enum(["AUTO_FILL", "MANUAL"]);
+const planningSeasonSchema = z.enum(["winter", "spring", "fall"]);
+const requirementSlotSchema = z.strictObject({
+  requirementId: uuidSchema,
+  sequence: integerSchema.min(0),
+  selectedCourseId: uuidSchema.nullable(),
+  status: requirementSlotStatusSchema,
+  source: requirementSlotSourceSchema,
+  termKey: termKeySchema,
+  notes: z.string().nullable().optional(),
+});
 export const plannedCourseStatusSchema = z.enum(["PLANNED", "IN_PROGRESS", "COMPLETED"]);
 
 // Calendar order within each year, independent of lexical season ordering.
@@ -77,6 +89,7 @@ export const planWorkspaceSchema = z.strictObject({
   })).min(1).max(500),
   startTerm: termKeySchema,
   endTerm: termKeySchema,
+  planningSeasons: z.array(planningSeasonSchema).length(2).default(["winter", "spring"]),
   notes: z.string(),
   dashboardLayout: dashboardLayoutSchema.nullable(),
   requirementLayout: requirementLayoutSchema.optional(),
@@ -85,6 +98,8 @@ export const planWorkspaceSchema = z.strictObject({
     termKey: termKeySchema,
     status: plannedCourseStatusSchema.optional(),
   })).max(500),
+  // Optional preserves auto-fill slots for older clients that only understand courses.
+  requirementSlots: z.array(requirementSlotSchema).max(500).optional(),
 }).superRefine((value, context) => {
   const programIds = value.programs.map((program) => program.programId.toLowerCase());
   if (new Set(programIds).size !== programIds.length) {
@@ -97,10 +112,39 @@ export const planWorkspaceSchema = z.strictObject({
   if (value.startTerm && value.endTerm && termOrder(value.startTerm) > termOrder(value.endTerm)) {
     context.addIssue({ code: "custom", path: ["endTerm"], message: "endTerm must be on or after startTerm." });
   }
+  if (new Set(value.planningSeasons).size !== 2) {
+    context.addIssue({ code: "custom", path: ["planningSeasons"], message: "Choose exactly two different semesters." });
+  }
   const courseIds = value.courses.map((course) => course.courseId.toLowerCase());
   if (new Set(courseIds).size !== courseIds.length) {
     context.addIssue({ code: "custom", path: ["courses"], message: "Courses must not be duplicated." });
   }
+  if (!value.requirementSlots) return;
+
+  const slotKeys = value.requirementSlots.map((slot) =>
+    `${slot.requirementId.toLowerCase()}:${slot.sequence}`,
+  );
+  if (new Set(slotKeys).size !== slotKeys.length) {
+    context.addIssue({ code: "custom", path: ["requirementSlots"], message: "Requirement slots must not be duplicated." });
+  }
+  const plannedCourseIds = new Set(courseIds);
+  value.requirementSlots.forEach((slot, index) => {
+    const hasSelection = slot.selectedCourseId !== null;
+    if ((slot.status === "SELECTED") !== hasSelection) {
+      context.addIssue({
+        code: "custom",
+        path: ["requirementSlots", index],
+        message: "SELECTED slots require a course; OPEN and DISMISSED slots must not have one.",
+      });
+    }
+    if (slot.selectedCourseId && !plannedCourseIds.has(slot.selectedCourseId.toLowerCase())) {
+      context.addIssue({
+        code: "custom",
+        path: ["requirementSlots", index, "selectedCourseId"],
+        message: "A selected slot course must be in the plan.",
+      });
+    }
+  });
 });
 
 export type PlanWorkspace = z.infer<typeof planWorkspaceSchema>;

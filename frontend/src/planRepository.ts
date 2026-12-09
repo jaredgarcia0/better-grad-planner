@@ -83,12 +83,14 @@ export async function loadRemotePlans(): Promise<GraduationPlan[]> {
       programs: selectedPrograms,
       startTerm: record.startTerm ?? "",
       endTerm: record.endTerm ?? "",
+      planningSeasons: record.planningSeasons,
       notes: record.notes ?? "",
       requirementLayout: record.requirementLayout ?? undefined,
       dashboardLayout: normalizeDashboardLayout(record.dashboardLayout),
       courses: (record.courses ?? []).map((entry) => ({
         ...entry.course, termId: legacyTermKey(entry), status: normalizeCourseStatus(entry.status),
       })),
+      ...(record.requirementSlots ? { requirementSlots: record.requirementSlots } : {}),
     });
     if (!plan) throw new Error(`Unable to load the programs for “${record.name}”.`);
     return plan;
@@ -103,9 +105,19 @@ export async function saveRemotePlan(plan: GraduationPlan) {
     programs: programs.map(({ program, role }) => ({ programId: program.id, role })),
     startTerm: plan.startTerm,
     endTerm: plan.endTerm,
+    planningSeasons: plan.planningSeasons,
     notes: plan.notes ?? "",
     requirementLayout: plan.requirementLayout,
     dashboardLayout: normalizeDashboardLayout(plan.dashboardLayout),
     courses: plan.courses.map((course) => ({ courseId: course.id, termKey: course.termId, status: course.status })),
+    requirementSlots: plan.requirementSlots?.map((slot) => ({
+      requirementId: slot.requirementId,
+      sequence: slot.sequence,
+      selectedCourseId: slot.selectedCourseId,
+      status: slot.status,
+      source: slot.source,
+      termKey: slot.termKey ?? "",
+      notes: slot.notes,
+    })),
   });
 }

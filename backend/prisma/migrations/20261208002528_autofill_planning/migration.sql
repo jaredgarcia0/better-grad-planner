@@ -1,0 +1,2 @@
+-- RenameIndex
+ALTER INDEX "PlanCourseDependency_planId_courseId_prerequisiteCourseId_type_" RENAME TO "PlanCourseDependency_planId_courseId_prerequisiteCourseId_t_key";

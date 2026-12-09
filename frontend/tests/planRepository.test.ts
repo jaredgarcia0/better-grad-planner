@@ -86,6 +86,7 @@ function guestPlan(overrides: Partial<GraduationPlan> = {}): GraduationPlan {
     id: "plan-guest", name: "My graduation plan",
     programs: [{ program: major, role: "MAJOR" }], major, minor: null,
     startTerm: "fall-2026", endTerm: "spring-2030",
+    planningSeasons: ["winter", "spring"],
     courses: [{ ...course, termId: "winter-2027", status: "PLANNED" }],
     notes: "Ask my advisor about CS 101.\nKeep Fridays free.",
     requirementLayout: ["electives", "major", "general"],
@@ -98,6 +99,7 @@ function remotePlan(overrides: Partial<DegreePlan> = {}): DegreePlan {
     id: "plan-remote", userId: "student", name: "Remote plan",
     programId: major.id, program: major, programs: null,
     startTerm: null, endTerm: null, notes: null,
+    planningSeasons: ["winter", "spring"],
     requirementLayout: null, dashboardLayout: null, courses: [],
     status: "DRAFT", isDefault: false,
     createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z",
@@ -303,7 +305,7 @@ test("authenticated loading reads every page and hydrates shared program referen
       { program: minor, role: "MINOR" }, { program: major, role: "MAJOR" },
       { program: certificate, role: "CERTIFICATE" }, { program: otherMajor, role: "MAJOR" },
     ],
-    major, minor, startTerm: first.startTerm, endTerm: first.endTerm,
+    major, minor, startTerm: first.startTerm, endTerm: first.endTerm, planningSeasons: first.planningSeasons,
     notes: first.notes, requirementLayout: first.requirementLayout,
     dashboardLayout: createDefaultDashboardLayout(),
     courses: [{ ...course, termId: "winter-2027", status: "PLANNED" }],
@@ -396,7 +398,7 @@ test("remote save PUTs the complete workspace, including every program and unass
       { programId: major.id, role: "MAJOR" }, { programId: otherMajor.id, role: "MAJOR" },
       { programId: minor.id, role: "MINOR" }, { programId: certificate.id, role: "CERTIFICATE" },
     ],
-    startTerm: plan.startTerm, endTerm: plan.endTerm, notes: plan.notes,
+    startTerm: plan.startTerm, endTerm: plan.endTerm, planningSeasons: plan.planningSeasons, notes: plan.notes,
     requirementLayout: plan.requirementLayout, dashboardLayout: customLayout,
     courses: [
       { courseId: course.id, termKey: "winter-2027", status: "COMPLETED" },
@@ -404,6 +406,33 @@ test("remote save PUTs the complete workspace, including every program and unass
     ],
   });
   assert.equal(JSON.stringify(plan), original, "serializing must not mutate the open plan");
+});
+
+test("remote save preserves requirement-slot state separately from real courses", async (t) => {
+  const requirement = {
+    id: "requirement-elective", programId: major.id, parentId: null, name: "Elective",
+    requirementType: "ELECTIVE", operator: "ANY" as const, sequence: 0,
+  };
+  const plan = guestPlan({
+    requirementSlots: [{
+      id: "slot-elective", requirementId: requirement.id, sequence: 1,
+      selectedCourseId: course.id, status: "SELECTED", source: "AUTO_FILL",
+      termKey: null, notes: "Advisor approved this option.", requirement,
+      selectedCourse: course, courseLinks: [{ courseId: course.id, course }],
+    }],
+  });
+  const original = JSON.stringify(plan.requirementSlots);
+  const requests = mockFetch(t, () => json({ data: remotePlan() }));
+
+  await saveRemotePlan(plan);
+
+  const body = JSON.parse(String(requests[0]!.options.body));
+  assert.deepEqual(body.requirementSlots, [{
+    requirementId: requirement.id, sequence: 1, selectedCourseId: course.id,
+    status: "SELECTED", source: "AUTO_FILL", termKey: "",
+    notes: "Advisor approved this option.",
+  }]);
+  assert.equal(JSON.stringify(plan.requirementSlots), original);
 });
 
 test("remote save supports a legacy guest plan and defaults absent notes and layout", async (t) => {

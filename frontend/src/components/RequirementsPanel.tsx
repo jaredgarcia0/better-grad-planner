@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useState, type DragEvent } from "react";
 import {
   Course,
+  AutoFillProposal,
   getMajorGeneralEducation,
   getProgramRequirementTree,
   Program,
+  PlanRequirementSlot,
   RequirementNode,
 } from "../api/client";
 import { getCourseStatusLabel, type CourseStatus } from "../courseStatus";
@@ -15,6 +17,15 @@ type RequirementTab = {
   id: string;
   program: Program;
   label: string;
+};
+type AutoFillControls = {
+  proposal: AutoFillProposal | null;
+  loading: boolean;
+  error: string | null;
+  applied: boolean;
+  preview: () => Promise<void>;
+  apply: () => Promise<void>;
+  dismiss: () => void;
 };
 type ProgramRequirements = { tab: RequirementTab; groups: RequirementNode[] };
 type CourseSelection = {
@@ -32,7 +43,6 @@ const statusDotClasses: Record<CourseStatus, string> = {
 function roleLabel(role: PlanProgram["role"]) {
   return role[0] + role.slice(1).toLowerCase();
 }
-
 function groupConstraints(group: RequirementNode) {
   const constraints: string[] = [];
   if (group.minCourses)
@@ -202,10 +212,20 @@ export function RequirementsPanel({
   programs,
   plannedCourses,
   onPlanCourse,
+  canAutoFill,
+  autoFill,
+  autoFillLoading,
+  onOpenAutoFill,
+  requirementSlots,
 }: {
   programs: PlanProgram[];
   plannedCourses: PlannedCourse[];
   onPlanCourse: (course: Course) => void;
+  canAutoFill: boolean;
+  autoFill: AutoFillControls;
+  autoFillLoading: boolean;
+  onOpenAutoFill: () => void;
+  requirementSlots: PlanRequirementSlot[];
 }) {
   const [programRequirements, setProgramRequirements] = useState<
     ProgramRequirements[]
@@ -281,7 +301,6 @@ export function RequirementsPanel({
     () => activeRequirements?.groups ?? [],
     [activeRequirements],
   );
-
   const statusByCourseId = useMemo(
     () => new Map(plannedCourses.map(({ id, status }) => [id, status])),
     [plannedCourses],
@@ -309,6 +328,24 @@ export function RequirementsPanel({
             : `${programs.length} programs`}
         </span>
       </div>
+      <div className="auto-fill-actions">
+        <button className="secondary-button" type="button" disabled={!canAutoFill || loading || autoFillLoading}
+          onClick={onOpenAutoFill}>
+          {autoFill.loading ? "Preparing preview…" : "Auto-fill courses"}
+        </button>
+        {!canAutoFill && <p className="muted">Sign in to auto-fill from the catalog.</p>}
+      </div>
+      {requirementSlots.length > 0 && (
+        <div className="requirement-choice-summary">
+          <span>
+            {requirementSlots.filter((slot) => slot.status === "OPEN").length} choice{requirementSlots.filter((slot) => slot.status === "OPEN").length === 1 ? "" : "s"} still need attention
+          </span>
+          <button className="text-button" type="button" onClick={onOpenAutoFill}>
+            Review choices
+          </button>
+        </div>
+      )}
+      {autoFill.error && <p className="error-message" role="alert">{autoFill.error}</p>}
       {tabs.length > 0 && (
         <div
           className="program-tabs"

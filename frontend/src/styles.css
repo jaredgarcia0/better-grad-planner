@@ -76,9 +76,6 @@
   gap: 14px;
   padding: 0 14px 14px;
 }
-.term-grid--unscheduled {
-  grid-template-columns: minmax(0, 1fr);
-}
 .term-card {
   min-height: 235px;
   display: flex;
@@ -266,9 +263,6 @@
   gap: 14px;
   padding: 0 14px 14px;
 }
-.term-grid--unscheduled {
-  grid-template-columns: minmax(0, 1fr);
-}
 .term-card {
   min-height: 235px;
   display: flex;
@@ -450,7 +444,9 @@ a {
   border-right: 1px solid #1e405b;
   color: #d8e7ee;
   font-size: 13px;
-  transition: transform 180ms ease, visibility 180ms ease;
+  transition:
+    transform 180ms ease,
+    visibility 180ms ease;
 }
 .planner-shell--sidebar-hidden .plan-sidebar {
   visibility: hidden;
@@ -680,7 +676,8 @@ a {
     z-index: 1000;
     width: min(86vw, 320px);
     height: 100dvh;
-    padding: max(18px, env(safe-area-inset-top)) 17px max(18px, env(safe-area-inset-bottom));
+    padding: max(18px, env(safe-area-inset-top)) 17px
+      max(18px, env(safe-area-inset-bottom));
     box-shadow: 12px 0 32px rgba(16, 42, 67, 0.22);
     transform: translateX(-105%);
   }
@@ -1659,6 +1656,9 @@ footer {
   place-items: center;
   padding: 24px;
   background: var(--bg-rgb-16-42-67-350);
+}
+.placement-overlay--requirement-choice {
+  z-index: 40;
 }
 .placement-dialog {
   width: min(430px, 100%);
@@ -2894,6 +2894,17 @@ footer {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 13px;
 }
+.planning-seasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.planning-seasons legend { font-weight: 700; }
+.planning-seasons p { width: 100%; margin: 0; color: var(--fg-74889a); font-size: 13px; }
+.planning-seasons label { display: inline-flex; align-items: center; gap: 6px; }
 .setup-error {
   margin: 0;
 }
@@ -3191,9 +3202,6 @@ footer {
   grid-template-columns: repeat(3, minmax(190px, 1fr));
   gap: 14px;
   padding: 0 14px 14px;
-}
-.term-grid--unscheduled {
-  grid-template-columns: minmax(0, 1fr);
 }
 .term-card {
   min-height: 235px;

@@ -79,6 +79,8 @@ POST   /api/plans
 GET    /api/plans/:id
 PATCH  /api/plans/:id
 PUT    /api/plans/:id/workspace
+POST   /api/plans/:id/auto-fill/preview
+POST   /api/plans/:id/auto-fill
 DELETE /api/plans/:id
 
 GET    /api/plans/:planId/courses
@@ -108,6 +110,32 @@ slug `termKey` (e.g. `fall-2026` or `""` for unassigned), optional `status`
 optional `notes`. Completed courses accept `courseId`, optional `termId`, `grade`,
 `creditsEarned`, and `completedOn`; transfer courses replace `termId` with an
 optional `transferSource`.
+
+### Course auto-fill
+
+`POST /api/plans/:id/auto-fill/preview` accepts an empty JSON object and returns
+a read-only proposal for the plan's current major, minor, certificate, and
+catalog-selected general-education program. The proposal separates missing
+unambiguous courses, new choice slots, already-satisfied courses, and catalog
+warnings. `POST /api/plans/:id/auto-fill` recomputes that same proposal inside a
+serializable transaction, inserts only missing courses and slots, and returns
+the refreshed workspace plus the proposal. Both endpoints require ownership of
+the plan and return `404` for another user's plan.
+
+Generated work is assigned to catalog academic terms within the plan's selected
+range. Auto-fill preserves existing placements, caps each term at 18 credits,
+and reports prerequisite or capacity conflicts rather than silently overfilling
+or moving existing work.
+
+`PATCH /api/plans/:planId/requirement-slots/:slotId` resolves or reopens a
+persisted choice. Send `{ "selectedCourseId": "..." }` for a single course or
+`{ "selectedCourseIds": ["...", "..."], "selectedRequirementId": "..." }`
+when one choice selects a nested `ALL` bundle. Bundle selection is atomic: every course is eligibility-checked,
+scheduled, deduplicated in the plan, and retained in the slot's coverage links.
+Send `{ "selectedCourseId": null, "status": "OPEN" }` to clear/reopen the
+choice or use `"DISMISSED"` to mark it as handled elsewhere. The server rejects
+duplicate courses within sibling slots and enforces the requirement's maximum
+course and credit bounds.
 
 ### Dashboard layouts
 

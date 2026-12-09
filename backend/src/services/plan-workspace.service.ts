@@ -9,6 +9,14 @@ export const planInclude = {
     orderBy: [{ sequence: "asc" }, { id: "asc" }],
     include: { course: true, term: true },
   },
+  requirementSlots: {
+    orderBy: [{ sequence: "asc" }, { id: "asc" }],
+    include: {
+      requirement: true,
+      selectedCourse: true,
+      courseLinks: { include: { course: true } },
+    },
+  },
 } satisfies Prisma.DegreePlanInclude;
 
 /** Preserve the legacy term fields and expose the frontend's date alias. */
@@ -29,6 +37,90 @@ function legacyTermKey(name: string | undefined) {
   return match ? `${match[1]!.toLowerCase()}-${match[2]}` : "";
 }
 
+type WorkspaceRequirementSlot = NonNullable<PlanWorkspace["requirementSlots"]>[number];
+
+function slotKey(slot: Pick<WorkspaceRequirementSlot, "requirementId" | "sequence">) {
+  return `${slot.requirementId.toLowerCase()}:${slot.sequence}`;
+}
+
+async function validateWorkspaceSlots(
+  tx: Prisma.TransactionClient,
+  snapshot: PlanWorkspace,
+  catalogPrograms: { id: string; generalEducationProgramId: string | null }[],
+) {
+  const slots = snapshot.requirementSlots;
+  if (!slots?.length) return;
+
+  const eligibleProgramIds = new Set(catalogPrograms.map((program) => program.id.toLowerCase()));
+  const majorId = snapshot.programs.find((program) => program.role === "MAJOR")!.programId.toLowerCase();
+  const generalEducationProgramId = catalogPrograms.find((program) =>
+    program.id.toLowerCase() === majorId,
+  )?.generalEducationProgramId;
+  if (generalEducationProgramId) eligibleProgramIds.add(generalEducationProgramId.toLowerCase());
+
+  const requirementIds = [...new Set(slots.map((slot) => slot.requirementId))];
+  const requirements = await tx.requirementGroup.findMany({
+    where: { id: { in: requirementIds } },
+    select: { id: true, programId: true },
+  });
+  const requirementsById = new Map(requirements.map((requirement) => [requirement.id.toLowerCase(), requirement]));
+  for (const slot of slots) {
+    const requirement = requirementsById.get(slot.requirementId.toLowerCase());
+    if (!requirement || !eligibleProgramIds.has(requirement.programId.toLowerCase())) {
+      throw new HttpError(400, "A requirement slot must belong to a selected program or its general education program.");
+    }
+  }
+}
+
+async function saveRequirementSlots(
+  tx: Prisma.TransactionClient,
+  planId: string,
+  slots: WorkspaceRequirementSlot[],
+) {
+  const existing = await tx.planRequirementSlot.findMany({
+    where: { planId },
+    select: { id: true, requirementId: true, sequence: true },
+  });
+  const existingByKey = new Map(existing.map((slot) => [slotKey(slot), slot]));
+  const incomingKeys = new Set(slots.map(slotKey));
+  const removedIds = existing
+    .filter((slot) => !incomingKeys.has(slotKey(slot)))
+    .map((slot) => slot.id);
+  if (removedIds.length) {
+    await tx.planRequirementSlot.deleteMany({ where: { id: { in: removedIds } } });
+  }
+
+  // Rebuild only coverage for slots that remain. Filtering by slot IDs keeps
+  // this write on the slot primary key instead of joining every slot in a plan,
+  // which can otherwise make an interactive serializable transaction time out.
+  const retainedSlotIds = existing
+    .filter((slot) => incomingKeys.has(slotKey(slot)))
+    .map((slot) => slot.id);
+  if (retainedSlotIds.length) {
+    await tx.planRequirementSlotCourse.deleteMany({ where: { slotId: { in: retainedSlotIds } } });
+  }
+  const selectedLinks: { slotId: string; courseId: string }[] = [];
+  for (const slot of slots) {
+    const data = {
+      requirementId: slot.requirementId,
+      sequence: slot.sequence,
+      selectedCourseId: slot.selectedCourseId,
+      status: slot.status,
+      source: slot.source,
+      termKey: slot.termKey,
+      notes: slot.notes ?? null,
+    };
+    const current = existingByKey.get(slotKey(slot));
+    const saved = current
+      ? await tx.planRequirementSlot.update({ where: { id: current.id }, data })
+      : await tx.planRequirementSlot.create({ data: { ...data, planId } });
+    if (slot.selectedCourseId) selectedLinks.push({ slotId: saved.id, courseId: slot.selectedCourseId });
+  }
+  if (selectedLinks.length) {
+    await tx.planRequirementSlotCourse.createMany({ data: selectedLinks });
+  }
+}
+
 export async function savePlanWorkspace(id: string, userId: string, snapshot: PlanWorkspace) {
   // Serializable isolation prevents concurrent replacements from mixing courses.
   // Retry PostgreSQL serialization conflicts; never retry validation/uniqueness errors.
@@ -43,7 +135,7 @@ export async function savePlanWorkspace(id: string, userId: string, snapshot: Pl
 
         const catalogPrograms = await tx.degreeProgram.findMany({
           where: { id: { in: snapshot.programs.map((program) => program.programId) } },
-          select: { id: true, degreeType: true },
+          select: { id: true, degreeType: true, generalEducationProgramId: true },
         });
         const degreeTypes = new Map(catalogPrograms.map((program) => [program.id.toLowerCase(), program.degreeType]));
         for (const program of snapshot.programs) {
@@ -55,7 +147,8 @@ export async function savePlanWorkspace(id: string, userId: string, snapshot: Pl
           if (!validRole) throw new HttpError(400, "Program role does not match its catalog degree type.");
         }
 
-        const { courses, dashboardLayout, ...fields } = snapshot;
+        await validateWorkspaceSlots(tx, snapshot, catalogPrograms);
+        const { courses, requirementSlots, dashboardLayout, ...fields } = snapshot;
         const data = { ...fields, dashboardLayout: dashboardLayout === null ? Prisma.JsonNull : dashboardLayout };
         if (existing) {
           await tx.degreePlan.update({ where: { id, userId }, data });
@@ -94,10 +187,20 @@ export async function savePlanWorkspace(id: string, userId: string, snapshot: Pl
             data: additions,
           });
         }
+        // Omission is intentional compatibility behavior for clients that predate slots.
+        if (requirementSlots !== undefined) {
+          await saveRequirementSlots(tx, id, requirementSlots);
+        }
         // Read inside the same transaction so the response matches the committed snapshot.
         const plan = await tx.degreePlan.findUniqueOrThrow({ where: { id }, include: planInclude });
         return workspaceResponse(plan);
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        // A selection writes both the planned course and its slot coverage.
+        // Allow normal database lock waits instead of Prisma's short default.
+        maxWait: 10_000,
+        timeout: 30_000,
+      });
     } catch (error) {
       if (attempt < 2 && typeof error === "object" && error !== null && "code" in error && error.code === "P2034") continue;
       throw error;
