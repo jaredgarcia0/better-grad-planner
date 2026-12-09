@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Course,
+  PlanRequirementSlot,
+  RequirementCourseLink,
   getCourse,
   getCurrentUser,
   listCoursePrerequisites,
@@ -20,11 +22,14 @@ import { PlanBoard, PlannedCourse } from "./components/PlanBoard";
 import { PlanNotes } from "./components/PlanNotes";
 import { PlanSidebar } from "./components/PlanSidebar";
 import { RequirementsPanel } from "./components/RequirementsPanel";
+import { AutoFillModal } from "./components/AutoFillModal";
 import { SignIn } from "./components/SignIn";
 import { getTermLabel, listPlanTerms, plannerYears } from "./plannerTerms";
 import { Dashboard } from "./components/Dashboard";
+import type { CourseStatus } from "./courseStatus";
 import { normalizeDashboardLayout, type DashboardWidgetType } from "./dashboardLayout";
 import { usePlanWorkspace } from "./usePlanWorkspace";
+import { useCourseAutoFill } from "./useCourseAutoFill";
 import "./workspace.css";
 
 export default function App() {
@@ -32,6 +37,9 @@ export default function App() {
   const [guestMode, setGuestMode] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const toggleSidebar = useCallback(() => setSidebarOpen((open) => !open), []);
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const notesDirty = useRef(false);
   const onNotesDirtyChange = useCallback((dirty: boolean) => { notesDirty.current = dirty; }, []);
@@ -51,6 +59,8 @@ export default function App() {
   const [issueCourse, setIssueCourse] = useState<PlannedCourse | null>(null);
   const [plannedCourseDetails, setPlannedCourseDetails] =
     useState<PlannedCourse | null>(null);
+  const [autoFillOpen, setAutoFillOpen] = useState(false);
+  const [slotMutationId, setSlotMutationId] = useState<string | null>(null);
 
   useEffect(() => {
     getCurrentUser()
@@ -79,6 +89,9 @@ export default function App() {
   }, [workspaceId]);
 
   const activePlan = plans.find((plan) => plan.id === selectedPlanId) ?? null;
+  const autoFill = useCourseAutoFill(activePlan?.id ?? null, workspace);
+
+  useEffect(() => { setAutoFillOpen(false); }, [activePlan?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -263,7 +276,9 @@ export default function App() {
   const planEndIndex =
     planEndMatch < planStartIndex ? planStartIndex : planEndMatch;
   const availablePlanTermIds = new Set(
-    planTerms.slice(planStartIndex, planEndIndex + 1).map((term) => term.id),
+    planTerms.slice(planStartIndex, planEndIndex + 1)
+      .filter((term) => activePlan?.planningSeasons.includes(term.id.split("-")[0] as "winter" | "spring" | "fall"))
+      .map((term) => term.id),
   );
   const availablePlanYears = plannerYears
     .map((year) => ({
@@ -302,7 +317,7 @@ export default function App() {
           planned.id === course.id ? { ...planned, termId } : planned,
         );
       }
-      return [...current, { ...course, termId }];
+      return [...current, { ...course, termId, status: "PLANNED" }];
     });
     setCourseToPlace(null);
   }
@@ -317,6 +332,37 @@ export default function App() {
     updateActivePlanCourses((current) =>
       current.map((course) =>
         course.id === courseId ? { ...course, termId } : course,
+      ),
+    );
+  }
+
+  async function updateRequirementSlot(slot: PlanRequirementSlot, mutation: { selectedCourseId: null; status: "OPEN" | "DISMISSED" }) {
+    if (!activePlan) return;
+    setSlotMutationId(slot.id);
+    try {
+      await workspace.updateRequirementSlot(activePlan.id, slot.id, mutation);
+    } finally {
+      setSlotMutationId((current) => current === slot.id ? null : current);
+    }
+  }
+
+  async function selectRequirementSlotCourses(slot: PlanRequirementSlot, candidates: Pick<RequirementCourseLink, "course" | "creditsOverride" | "minGrade">[], selectedRequirementId?: string) {
+    if (!activePlan) return;
+    setSlotMutationId(slot.id);
+    try {
+      await workspace.updateRequirementSlot(activePlan.id, slot.id, {
+        selectedCourseIds: candidates.map((candidate) => candidate.course.id),
+        ...(selectedRequirementId ? { selectedRequirementId } : {}),
+      });
+    } finally {
+      setSlotMutationId((current) => current === slot.id ? null : current);
+    }
+  }
+
+  function changeCourseStatus(courseId: string, status: CourseStatus) {
+    updateActivePlanCourses((current) =>
+      current.map((course) =>
+        course.id === courseId ? { ...course, status } : course,
       ),
     );
   }
@@ -360,26 +406,16 @@ export default function App() {
     if (!activePlan) return null;
     switch (widget) {
       case "planner": {
-        const unassigned = activePlan.courses.filter((course) => !availablePlanTermIds.has(course.termId));
-        return <>
-          {unassigned.length > 0 && <section className="dashboard-summary">
-            <h2>Unscheduled courses</h2>
-            <p className="muted">These courses need a semester within this plan’s range.</p>
-            {unassigned.map((course) => <label className="dashboard-unassigned" key={course.id}>
-              <span>{course.code} · {course.title}</span>
-              <select aria-label={`Schedule ${course.code}`} value="" onChange={(event) => moveCourse(course.id, event.target.value)}>
-                <option value="" disabled>Choose a semester</option>
-                {planTerms.filter((term) => availablePlanTermIds.has(term.id)).map((term) => <option key={term.id} value={term.id}>{term.label}</option>)}
-              </select>
-            </label>)}
-          </section>}
-          <PlanBoard courses={activePlan.courses} onRemove={removeCourse} onMove={moveCourse} onPlace={placeCourse}
-            startTerm={activePlan.startTerm} endTerm={activePlan.endTerm} prerequisiteIssues={prerequisiteIssues}
-            onShowPrerequisiteIssue={setIssueCourse} onShowCourseDetails={setPlannedCourseDetails} />
-        </>;
+        return <PlanBoard courses={activePlan.courses} onRemove={removeCourse} onMove={moveCourse} onStatusChange={changeCourseStatus} onPlace={placeCourse}
+          startTerm={activePlan.startTerm} endTerm={activePlan.endTerm} planningSeasons={activePlan.planningSeasons} prerequisiteIssues={prerequisiteIssues}
+          onShowPrerequisiteIssue={setIssueCourse} onShowCourseDetails={setPlannedCourseDetails} />;
       }
       case "course-search": return <CourseSearch plannedCourseIds={plannedCourseIds} onAdd={requestCoursePlacement} />;
-      case "requirements": return <RequirementsPanel programs={activePrograms} onPlanCourse={requestCoursePlacement} />;
+      case "requirements": return <RequirementsPanel programs={activePrograms} plannedCourses={activePlan.courses} onPlanCourse={requestCoursePlacement}
+        canAutoFill={Boolean(user)} autoFill={autoFill}
+        autoFillLoading={autoFill.loading}
+        requirementSlots={activePlan.requirementSlots ?? []}
+        onOpenAutoFill={() => { setAutoFillOpen(true); void autoFill.preview(); }} />;
       case "notes": return <section className="dashboard-summary">
         <p className="eyebrow">YOUR REMINDERS</p><h2>Plan notes</h2>
         <p className="dashboard-note-preview">{activePlan.notes || "Keep reminders, advising decisions, and useful links with this plan."}</p>
@@ -414,7 +450,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <div className="planner-shell">
+      <div className={`planner-shell${sidebarOpen ? "" : " planner-shell--sidebar-hidden"}`}>
         <PlanSidebar
           plans={plans}
           activePlanId={selectedPlanId}
@@ -428,6 +464,9 @@ export default function App() {
           }}
           onDeletePlan={(plan) => { void handleDeletePlan(plan.id); }}
           onSignOut={handleSignOut}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={toggleSidebar}
+          onCloseSidebar={closeSidebar}
         />
         <div className="planner-page">
       <header className="topbar">
@@ -576,6 +615,14 @@ export default function App() {
           />
         )}
       </main>
+
+      {activePlan && <AutoFillModal open={autoFillOpen} onClose={() => setAutoFillOpen(false)}
+        programs={activePrograms} autoFill={autoFill} slots={activePlan.requirementSlots ?? []}
+        onSelect={selectRequirementSlotCourses} slotLoadingId={slotMutationId}
+        onClear={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" })}
+        onDismiss={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, status: "DISMISSED" })}
+        onReopen={(slot) => updateRequirementSlot(slot, { selectedCourseId: null, status: "OPEN" })}
+        />}
 
       {courseToPlace && (
         <div className="placement-overlay" role="presentation">

@@ -53,6 +53,29 @@ enum DegreePlanStatus {
   DECLARED
 }
 
+enum RequirementSlotStatus {
+  OPEN
+  SELECTED
+  DISMISSED
+}
+
+enum RequirementSlotSource {
+  AUTO_FILL
+  MANUAL
+}
+
+enum PlanDependencyStatus {
+  UNRESOLVED
+  SATISFIED
+  CONFLICT
+}
+
+enum PlannedCourseStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+}
+
 model User {
   id                     String                  @id @default(uuid()) @db.Uuid
   email                  String                  @unique
@@ -180,6 +203,7 @@ model RequirementGroup {
   parent          RequirementGroup?   @relation("RequirementGroupTree", fields: [parentId], references: [id], onDelete: Cascade)
   children        RequirementGroup[]  @relation("RequirementGroupTree")
   courses         RequirementCourse[]
+  planSlots       PlanRequirementSlot[]
 
   @@index([programId, sequence])
   @@index([parentId, sequence])
@@ -196,6 +220,7 @@ model DegreePlan {
   programs Json?
   startTerm String?
   endTerm String?
+  planningSeasons String[] @default(["winter", "spring"])
   status    DegreePlanStatus @default(DRAFT)
   isDefault Boolean          @default(false)
   createdAt DateTime         @default(now())
@@ -204,6 +229,8 @@ model DegreePlan {
   user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   program DegreeProgram   @relation(fields: [programId], references: [id], onDelete: Restrict)
   courses PlannedCourse[]
+  requirementSlots PlanRequirementSlot[]
+  courseDependencies PlanCourseDependency[]
 
   @@unique([userId, name])
   @@index([userId, updatedAt])
@@ -216,6 +243,7 @@ model PlannedCourse {
   courseId String  @db.Uuid
   termId   String? @db.Uuid
   termKey  String?
+  status   PlannedCourseStatus @default(PLANNED)
   sequence Int     @default(0)
   notes    String?
 
@@ -226,6 +254,60 @@ model PlannedCourse {
   @@unique([planId, courseId])
   @@index([planId, termId])
   @@index([courseId])
+}
+
+// A requirement slot represents an unresolved catalog choice. It is distinct
+// from PlannedCourse so an open choice never needs a fake catalog course.
+model PlanRequirementSlot {
+  id               String                @id @default(uuid()) @db.Uuid
+  planId           String                @db.Uuid
+  requirementId    String                @db.Uuid
+  sequence         Int                   @default(0)
+  selectedCourseId String?               @db.Uuid
+  status           RequirementSlotStatus @default(OPEN)
+  source           RequirementSlotSource @default(AUTO_FILL)
+  termKey          String?
+  notes            String?
+  plan             DegreePlan            @relation(fields: [planId], references: [id], onDelete: Cascade)
+  requirement      RequirementGroup      @relation(fields: [requirementId], references: [id], onDelete: Restrict)
+  selectedCourse   Course?               @relation("SelectedRequirementSlots", fields: [selectedCourseId], references: [id], onDelete: SetNull)
+  courseLinks      PlanRequirementSlotCourse[]
+
+  @@unique([planId, requirementId, sequence])
+  @@index([planId, status])
+  @@index([planId, termKey])
+  @@index([selectedCourseId])
+}
+
+// This association retains all requirement coverage for a course. A course can
+// cross-credit into multiple slots while remaining a single PlannedCourse row.
+model PlanRequirementSlotCourse {
+  slotId   String              @db.Uuid
+  courseId String              @db.Uuid
+  slot     PlanRequirementSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  course   Course              @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@id([slotId, courseId])
+  @@index([courseId])
+}
+
+// Plan-local prerequisite state is deliberately separate from immutable
+// catalog prerequisite rows. A valid requirement choice may be retained while
+// its eventual schedule is still blocked by another course.
+model PlanCourseDependency {
+  id                   String               @id @default(uuid()) @db.Uuid
+  planId               String               @db.Uuid
+  courseId             String               @db.Uuid
+  prerequisiteCourseId String               @db.Uuid
+  type                 PrerequisiteType
+  status               PlanDependencyStatus @default(UNRESOLVED)
+  message              String?
+  plan                 DegreePlan           @relation(fields: [planId], references: [id], onDelete: Cascade)
+  course               Course               @relation("PlanDependencyCourse", fields: [courseId], references: [id], onDelete: Cascade)
+  prerequisiteCourse   Course               @relation("PlanDependencyPrerequisite", fields: [prerequisiteCourseId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, courseId, prerequisiteCourseId, type])
+  @@index([planId, status])
 }
 
 model CompletedCourse {
@@ -300,8 +382,12 @@ model Course {
   prerequisites      CoursePrerequisite[] @relation("CoursePrerequisites")
   offerings          CourseOffering[]
   plannedCourses     PlannedCourse[]
+  selectedRequirementSlots PlanRequirementSlot[] @relation("SelectedRequirementSlots")
+  requirementSlotLinks PlanRequirementSlotCourse[]
   completedCourses   CompletedCourse[]
   transferCourses    TransferCourse[]
+  dependencyCourses PlanCourseDependency[] @relation("PlanDependencyCourse")
+  dependencyPrerequisites PlanCourseDependency[] @relation("PlanDependencyPrerequisite")
 
   @@unique([universityId, code])
   @@index([universityId, title])

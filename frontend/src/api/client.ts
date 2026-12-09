@@ -1,3 +1,4 @@
+import type { CourseStatus } from "../courseStatus";
 import type { DashboardLayout } from "../dashboardLayout";
 
 export type Pagination = {
@@ -64,6 +65,65 @@ export type RequirementNode = RequirementGroup & {
   courses: RequirementCourseLink[];
   children: RequirementNode[];
 };
+export type RequirementSlotStatus = "OPEN" | "SELECTED" | "DISMISSED";
+export type RequirementSlotSource = "AUTO_FILL" | "MANUAL";
+export type PlanRequirementSlot = {
+  id: string;
+  requirementId: string;
+  sequence: number;
+  selectedCourseId: string | null;
+  status: RequirementSlotStatus;
+  source: RequirementSlotSource;
+  termKey: string | null;
+  notes: string | null;
+  requirement: RequirementGroup;
+  selectedCourse: Course | null;
+  courseLinks: { courseId: string; course: Course }[];
+};
+export type RequirementSlotMutation =
+  | { selectedCourseId: string }
+  | { selectedCourseIds: string[]; selectedRequirementId?: string }
+  | { selectedCourseId: null; status: "OPEN" | "DISMISSED" };
+export type RequirementSlotMutationResult = {
+  slot: PlanRequirementSlot;
+  plannedCourse: { course: Course; termKey: string | null } | null;
+  plannedCourses?: { course: Course; termKey: string | null; status?: CourseStatus }[];
+  requirementSlots?: PlanRequirementSlot[];
+};
+export type AutoFillRequirementCourse = {
+  course: Course;
+  minGrade?: string | null;
+  creditsOverride?: number | null;
+};
+export type AutoFillProposal = {
+  version: string;
+  requiredCourses: { course: Course; requirementIds: string[]; termKey?: string }[];
+  slots: {
+    requirementId: string;
+    sequence: number;
+    programId: string;
+    requirementName: string;
+    requirementDescription: string | null;
+    requiredCount: number;
+    minCredits: number | null;
+    maxCourses: number | null;
+    maxCredits: number | null;
+    candidates: AutoFillRequirementCourse[];
+    termKey?: string;
+  }[];
+  existingCourseIds: string[];
+  unresolved: { code: string; message: string; programId?: string; requirementId?: string }[];
+  termCredits?: { termKey: string; credits: number }[];
+  /** Retained choices from programs no longer selected for this plan. */
+  staleSlots: {
+    id: string;
+    requirementId: string;
+    sequence: number;
+    requirementName: string;
+    programId: string;
+    status: RequirementSlotStatus;
+  }[];
+};
 export type CoursePrerequisite = {
   id: string;
   courseId: string;
@@ -92,12 +152,15 @@ export type DegreePlan = {
   programs: { programId: string; role: "MAJOR" | "MINOR" | "CERTIFICATE" }[] | null;
   startTerm: string | null;
   endTerm: string | null;
+  planningSeasons: ("winter" | "spring" | "fall")[];
   program: Program;
   courses: {
     course: Course;
     termKey: string | null;
+    status?: CourseStatus;
     term?: { name?: string; startDate?: string } | null;
   }[];
+  requirementSlots?: PlanRequirementSlot[];
   status: "DRAFT" | "ARCHIVED" | "DECLARED";
   isDefault: boolean;
   createdAt: string;
@@ -259,16 +322,50 @@ export type PlanWorkspaceInput = {
   programs: NonNullable<DegreePlan["programs"]>;
   startTerm: string;
   endTerm: string;
+  planningSeasons: ("winter" | "spring" | "fall")[];
   notes: string;
   requirementLayout?: RequirementSectionId[];
   dashboardLayout: DashboardLayout;
-  courses: { courseId: string; termKey: string }[];
+  courses: { courseId: string; termKey: string; status: CourseStatus }[];
+  requirementSlots?: {
+    requirementId: string;
+    sequence: number;
+    selectedCourseId: string | null;
+    status: RequirementSlotStatus;
+    source: RequirementSlotSource;
+    termKey: string;
+    notes?: string | null;
+  }[];
 };
 
 export function saveDegreePlanWorkspace(planId: string, input: PlanWorkspaceInput) {
   return apiRequest<{ data: DegreePlan }>(`/api/plans/${planId}/workspace`, {
     method: "PUT",
     body: JSON.stringify(input),
+  });
+}
+
+/** Previews catalog-backed required courses and unresolved choice slots. */
+export function previewCourseAutoFill(planId: string) {
+  return apiRequest<{ data: AutoFillProposal }>(`/api/plans/${planId}/auto-fill/preview`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+/** Applies a fresh server-side proposal and returns the refreshed workspace. */
+export function applyCourseAutoFill(planId: string, expectedVersion?: string) {
+  return apiRequest<{ data: DegreePlan; proposal: AutoFillProposal }>(`/api/plans/${planId}/auto-fill`, {
+    method: "POST",
+    body: JSON.stringify(expectedVersion ? { expectedVersion } : {}),
+  });
+}
+
+/** Changes one catalog requirement slot without rewriting the full plan workspace. */
+export function mutateRequirementSlot(planId: string, slotId: string, mutation: RequirementSlotMutation) {
+  return apiRequest<{ data: RequirementSlotMutationResult }>(`/api/plans/${planId}/requirement-slots/${slotId}`, {
+    method: "PATCH",
+    body: JSON.stringify(mutation),
   });
 }
 

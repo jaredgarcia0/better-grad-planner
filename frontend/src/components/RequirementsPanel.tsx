@@ -1,18 +1,31 @@
 import { useEffect, useId, useMemo, useState, type DragEvent } from "react";
 import {
   Course,
+  AutoFillProposal,
   getMajorGeneralEducation,
   getProgramRequirementTree,
   Program,
+  PlanRequirementSlot,
   RequirementNode,
 } from "../api/client";
+import { getCourseStatusLabel, type CourseStatus } from "../courseStatus";
 import { CourseDetailsModal } from "./CourseDetailsModal";
+import type { PlannedCourse } from "./PlanBoard";
 import { PlanProgram } from "./PlanLibrary";
 
 type RequirementTab = {
   id: string;
   program: Program;
   label: string;
+};
+type AutoFillControls = {
+  proposal: AutoFillProposal | null;
+  loading: boolean;
+  error: string | null;
+  applied: boolean;
+  preview: () => Promise<void>;
+  apply: () => Promise<void>;
+  dismiss: () => void;
 };
 type ProgramRequirements = { tab: RequirementTab; groups: RequirementNode[] };
 type CourseSelection = {
@@ -21,10 +34,15 @@ type CourseSelection = {
   minGrade?: string | null;
 };
 
+const statusDotClasses: Record<CourseStatus, string> = {
+  PLANNED: "planned",
+  IN_PROGRESS: "in-progress",
+  COMPLETED: "complete",
+};
+
 function roleLabel(role: PlanProgram["role"]) {
   return role[0] + role.slice(1).toLowerCase();
 }
-
 function groupConstraints(group: RequirementNode) {
   const constraints: string[] = [];
   if (group.minCourses)
@@ -52,12 +70,14 @@ function startCourseDrag(event: DragEvent<HTMLElement>, course: Course) {
 
 function RequirementGroupView({
   group,
+  statusByCourseId,
   expandedGroupIds,
   onToggle,
   onSelectCourse,
   level = 0,
 }: {
   group: RequirementNode;
+  statusByCourseId: Map<string, CourseStatus>;
   expandedGroupIds: Set<string>;
   onToggle: (id: string) => void;
   onSelectCourse: (
@@ -101,36 +121,47 @@ function RequirementGroupView({
           {group.description && (
             <p className="requirement-group-description">{group.description}</p>
           )}
-          {group.courses.map(({ id, course, creditsOverride, minGrade }) => (
-            <div
-              className="requirement-item"
-              key={id}
-              draggable
-              role="button"
-              tabIndex={0}
-              aria-label={`View details for ${course.code}`}
-              onClick={() => onSelectCourse(course, creditsOverride, minGrade)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onSelectCourse(course, creditsOverride, minGrade);
-                }
-              }}
-              onDragStart={(event) => startCourseDrag(event, course)}
-            >
-              <span className="status-dot open" aria-label="Not yet planned" />
-              <div>
-                <strong>{course.code}</strong>
-                <span>{course.title}</span>
-                {minGrade && <small>Minimum grade: {minGrade}</small>}
+          {group.courses.map(({ id, course, creditsOverride, minGrade }) => {
+            const status = statusByCourseId.get(course.id);
+            const statusLabel = status
+              ? getCourseStatusLabel(status)
+              : "Not yet planned";
+            return (
+              <div
+                className="requirement-item"
+                key={id}
+                draggable
+                role="button"
+                tabIndex={0}
+                aria-label={`View details for ${course.code} (${statusLabel})`}
+                onClick={() => onSelectCourse(course, creditsOverride, minGrade)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onSelectCourse(course, creditsOverride, minGrade);
+                  }
+                }}
+                onDragStart={(event) => startCourseDrag(event, course)}
+              >
+                <span
+                  className={`status-dot ${status ? statusDotClasses[status] : "open"}`}
+                  title={statusLabel}
+                  aria-hidden="true"
+                />
+                <div>
+                  <strong>{course.code}</strong>
+                  <span>{course.title}</span>
+                  {minGrade && <small>Minimum grade: {minGrade}</small>}
+                </div>
+                <b>{creditsOverride ?? course.credits} cr</b>
               </div>
-              <b>{creditsOverride ?? course.credits} cr</b>
-            </div>
-          ))}
+            );
+          })}
           {group.children.map((child) => (
             <RequirementGroupView
               key={child.id}
               group={child}
+              statusByCourseId={statusByCourseId}
               expandedGroupIds={expandedGroupIds}
               onToggle={onToggle}
               onSelectCourse={onSelectCourse}
@@ -179,10 +210,22 @@ async function loadGeneralEducationRequirements(
 
 export function RequirementsPanel({
   programs,
+  plannedCourses,
   onPlanCourse,
+  canAutoFill,
+  autoFill,
+  autoFillLoading,
+  onOpenAutoFill,
+  requirementSlots,
 }: {
   programs: PlanProgram[];
+  plannedCourses: PlannedCourse[];
   onPlanCourse: (course: Course) => void;
+  canAutoFill: boolean;
+  autoFill: AutoFillControls;
+  autoFillLoading: boolean;
+  onOpenAutoFill: () => void;
+  requirementSlots: PlanRequirementSlot[];
 }) {
   const [programRequirements, setProgramRequirements] = useState<
     ProgramRequirements[]
@@ -258,6 +301,10 @@ export function RequirementsPanel({
     () => activeRequirements?.groups ?? [],
     [activeRequirements],
   );
+  const statusByCourseId = useMemo(
+    () => new Map(plannedCourses.map(({ id, status }) => [id, status])),
+    [plannedCourses],
+  );
 
   function toggleGroup(id: string) {
     setExpandedGroupIds((current) => {
@@ -281,6 +328,24 @@ export function RequirementsPanel({
             : `${programs.length} programs`}
         </span>
       </div>
+      <div className="auto-fill-actions">
+        <button className="secondary-button" type="button" disabled={!canAutoFill || loading || autoFillLoading}
+          onClick={onOpenAutoFill}>
+          {autoFill.loading ? "Preparing preview…" : "Auto-fill courses"}
+        </button>
+        {!canAutoFill && <p className="muted">Sign in to auto-fill from the catalog.</p>}
+      </div>
+      {requirementSlots.length > 0 && (
+        <div className="requirement-choice-summary">
+          <span>
+            {requirementSlots.filter((slot) => slot.status === "OPEN").length} choice{requirementSlots.filter((slot) => slot.status === "OPEN").length === 1 ? "" : "s"} still need attention
+          </span>
+          <button className="text-button" type="button" onClick={onOpenAutoFill}>
+            Review choices
+          </button>
+        </div>
+      )}
+      {autoFill.error && <p className="error-message" role="alert">{autoFill.error}</p>}
       {tabs.length > 0 && (
         <div
           className="program-tabs"
@@ -325,6 +390,7 @@ export function RequirementsPanel({
               <RequirementGroupView
                 key={group.id}
                 group={group}
+                statusByCourseId={statusByCourseId}
                 expandedGroupIds={expandedGroupIds}
                 onToggle={toggleGroup}
                 onSelectCourse={(course, creditsOverride, minGrade) =>

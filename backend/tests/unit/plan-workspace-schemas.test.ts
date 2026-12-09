@@ -73,6 +73,8 @@ describe("workspace snapshot validation", () => {
     { courses: [{ courseId: testIds.course, termKey: "fall-2026\n" }] },
     { courses: [{ courseId: testIds.course, termKey: null }] },
     { courses: [{ courseId: "bad-id", termKey: "" }] },
+    { courses: [{ courseId: testIds.course, termKey: "", status: "DROPPED" }] },
+    { courses: [{ courseId: testIds.course, termKey: "", status: null }] },
     { courses: [{ courseId: testIds.course, termKey: "" }, { courseId: testIds.course, termKey: "spring-2027" }] },
     { courses: Array.from({ length: 501 }, () => ({ courseId: testIds.course, termKey: "" })) },
     { dashboardLayout: undefined }, { courses: undefined }, { startTerm: undefined },
@@ -81,10 +83,31 @@ describe("workspace snapshot validation", () => {
     expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), ...invalid }).success).toBe(false);
   });
 
+  it.each(["PLANNED", "IN_PROGRESS", "COMPLETED"])("accepts course status %s", (status) => {
+    const courses = [{ courseId: testIds.course, termKey: "fall-2026", status }];
+    expect(planWorkspaceSchema.parse({ ...snapshotFixture(), courses }).courses).toEqual(courses);
+  });
+
   it("accepts exactly 500 distinct courses", () => {
     const courses = Array.from({ length: 500 }, (_, i) => ({
       courseId: `33333333-3333-4333-8333-${String(i).padStart(12, "0")}`, termKey: "",
     }));
     expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), name: "x".repeat(80), courses }).success).toBe(true);
+  });
+
+  it("validates slot selection, stable keys, and planned-course references", () => {
+    const selectedSlot = {
+      requirementId: testIds.requirement,
+      sequence: 0,
+      selectedCourseId: testIds.course,
+      status: "SELECTED" as const,
+      source: "AUTO_FILL" as const,
+      termKey: "fall-2026",
+    };
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [selectedSlot] }).success).toBe(true);
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [{ ...selectedSlot, selectedCourseId: null }] }).success).toBe(false);
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [{ ...selectedSlot, status: "OPEN" }] }).success).toBe(false);
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [{ ...selectedSlot, selectedCourseId: testIds.secondCourse }] }).success).toBe(false);
+    expect(planWorkspaceSchema.safeParse({ ...snapshotFixture(), requirementSlots: [selectedSlot, selectedSlot] }).success).toBe(false);
   });
 });

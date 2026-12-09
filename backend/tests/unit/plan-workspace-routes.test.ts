@@ -2,7 +2,7 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMocks, resetPrismaMocks } from "../support/prisma-mocks.js";
 import { testIds } from "../support/test-ids.js";
-import { programFixture, courseFixture, termFixture } from "../support/fixtures.js";
+import { programFixture, courseFixture, requirementFixture, termFixture } from "../support/fixtures.js";
 
 vi.mock("../../src/lib/prisma.js", () => ({ prisma: prismaMocks }));
 
@@ -16,6 +16,7 @@ const snapshot = () => ({
   name: "My plan", programId: testIds.program,
   programs: [{ programId: testIds.program, role: "MAJOR" }],
   startTerm: "fall-2026", endTerm: "spring-2027", notes: "",
+  planningSeasons: ["winter", "spring"],
   dashboardLayout: null,
   courses: [{ courseId: testIds.course, termKey: "fall-2026" }],
 });
@@ -54,7 +55,9 @@ describe("authenticated workspace snapshots", () => {
       dashboardLayout: null, program: { id: testIds.program, name: "Computer Science" },
       courses: [{ course: { id: testIds.course, code: "CS 101" }, termKey: "fall-2026", term: null }],
     });
-    expect(prismaMocks.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+    expect(prismaMocks.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({
+      isolationLevel: "Serializable", maxWait: 10_000, timeout: 30_000,
+    }));
     expect(prismaMocks.degreePlan.create).toHaveBeenCalledWith({ data: {
       ...snapshot(), courses: undefined, id: planId, userId: testIds.user, dashboardLayout: Prisma.JsonNull,
     } });
@@ -109,10 +112,56 @@ describe("authenticated workspace snapshots", () => {
     expect(prismaMocks.plannedCourse.createMany).not.toHaveBeenCalled();
   });
 
+  it("persists selected cross-credit slots in the same workspace transaction", async () => {
+    const requirementSlots = [0, 1].map((sequence) => ({
+      requirementId: testIds.requirement,
+      sequence,
+      selectedCourseId: testIds.course,
+      status: "SELECTED",
+      source: "AUTO_FILL",
+      termKey: "fall-2026",
+    }));
+    prismaMocks.requirementGroup.findMany.mockResolvedValue([requirementFixture()]);
+    prismaMocks.planRequirementSlot.findMany.mockResolvedValue([]);
+    prismaMocks.planRequirementSlot.create
+      .mockResolvedValueOnce({ id: "slot-0" })
+      .mockResolvedValueOnce({ id: "slot-1" });
+
+    expect((await save({ ...snapshot(), requirementSlots })).status).toBe(200);
+    expect(prismaMocks.requirementGroup.findMany).toHaveBeenCalledWith({
+      where: { id: { in: [testIds.requirement] } },
+      select: { id: true, programId: true },
+    });
+    expect(prismaMocks.planRequirementSlot.create).toHaveBeenNthCalledWith(1, {
+      data: expect.objectContaining({ planId, requirementId: testIds.requirement, sequence: 0 }),
+    });
+    expect(prismaMocks.planRequirementSlotCourse.createMany).toHaveBeenCalledWith({
+      data: [
+        { slotId: "slot-0", courseId: testIds.course },
+        { slotId: "slot-1", courseId: testIds.course },
+      ],
+    });
+  });
+
   it.each(["spring-2027", ""])("clears stale legacy termId when the semester changes to %j", async (termKey) => {
     prismaMocks.plannedCourse.findMany.mockResolvedValue([{ courseId: testIds.course, termId: testIds.term, termKey: "fall-2026" }]);
     expect((await save({ ...snapshot(), courses: [{ courseId: testIds.course, termKey }] })).status).toBe(200);
     expect(prismaMocks.plannedCourse.update).toHaveBeenCalledWith(expect.objectContaining({ data: { sequence: 0, termKey, termId: null } }));
+  });
+
+  it("saves course statuses on retained and new courses, and keeps the saved status when omitted", async () => {
+    prismaMocks.plannedCourse.findMany.mockResolvedValue([{ courseId: testIds.course, termKey: "fall-2026", status: "PLANNED" }]);
+    expect((await save({ ...snapshot(), courses: [
+      { courseId: testIds.course, termKey: "fall-2026", status: "COMPLETED" },
+      { courseId: testIds.secondCourse, termKey: "", status: "IN_PROGRESS" },
+    ] })).status).toBe(200);
+    expect(prismaMocks.plannedCourse.update).toHaveBeenCalledWith(expect.objectContaining({ data: { sequence: 0, termKey: "fall-2026", status: "COMPLETED" } }));
+    expect(prismaMocks.plannedCourse.createMany).toHaveBeenCalledWith({ data: [
+      { courseId: testIds.secondCourse, termKey: "", status: "IN_PROGRESS", planId, sequence: 1 },
+    ] });
+
+    expect((await save()).status).toBe(200);
+    expect(prismaMocks.plannedCourse.update.mock.lastCall![0].data).not.toHaveProperty("status");
   });
 
   it("clears all courses on an empty snapshot and preserves an omitted requirementLayout", async () => {

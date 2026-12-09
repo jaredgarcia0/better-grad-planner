@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import type { User } from "../api/client";
 import { useTheme } from "../theme";
 import type { GraduationPlan } from "./PlanLibrary";
@@ -13,6 +13,9 @@ type PlanSidebarProps = {
   onCreatePlan: () => void;
   onDeletePlan: (plan: GraduationPlan) => void;
   onSignOut: () => void;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
+  onCloseSidebar: () => void;
 };
 
 function getInitials(email: string) {
@@ -47,21 +50,49 @@ export function PlanSidebar({
   onCreatePlan,
   onDeletePlan,
   onSignOut,
+  sidebarOpen,
+  onToggleSidebar,
+  onCloseSidebar,
 }: PlanSidebarProps) {
   const [plansOpen, setPlansOpen] = useState(true);
   const [deleteCandidate, setDeleteCandidate] = useState<GraduationPlan | null>(null);
   const activePlan = plans.find((plan) => plan.id === activePlanId) ?? null;
   const { theme, toggleTheme } = useTheme();
 
+  useEffect(() => {
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") onCloseSidebar();
+    }
+
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [onCloseSidebar]);
+
   function handleNavigation(event: MouseEvent<HTMLAnchorElement>) {
     if (!shouldHandleNavigation(event)) return;
 
     event.preventDefault();
+    onCloseSidebar();
     onNavigate(event.currentTarget.getAttribute("href") ?? "/plans");
   }
 
   return (
-    <aside className="plan-sidebar" aria-label="Grad planner sidebar">
+    <>
+      <button
+        className={`plan-sidebar__mobile-toggle${sidebarOpen ? " is-sidebar-open" : ""}`}
+        type="button"
+        aria-label={sidebarOpen ? "Hide navigation" : "Show navigation"}
+        aria-expanded={sidebarOpen}
+        aria-controls="grad-planner-sidebar"
+        onClick={onToggleSidebar}
+      >
+        <span aria-hidden="true">{sidebarOpen ? "‹" : "☰"}</span>
+      </button>
+      <aside
+        id="grad-planner-sidebar"
+        className={`plan-sidebar${sidebarOpen ? " is-open" : ""}`}
+        aria-label="Grad planner sidebar"
+      >
       <div className="plan-sidebar__header">
         <a
           className="plan-sidebar__brand"
@@ -74,6 +105,14 @@ export function PlanSidebar({
           </span>
           <span>Better Grad Planner</span>
         </a>
+        <button
+          className="plan-sidebar__close-button"
+          type="button"
+          aria-label="Close navigation"
+          onClick={onCloseSidebar}
+        >
+          ×
+        </button>
       </div>
 
       <nav className="plan-sidebar__nav" aria-label="Graduation plans">
@@ -176,7 +215,10 @@ export function PlanSidebar({
               <button
                 className="plan-sidebar__create-button"
                 type="button"
-                onClick={onCreatePlan}
+                onClick={() => {
+                  onCloseSidebar();
+                  onCreatePlan();
+                }}
               >
                 <span aria-hidden="true">+</span>
                 Create plan
@@ -216,7 +258,10 @@ export function PlanSidebar({
         <button
           className="plan-sidebar__sign-out"
           type="button"
-          onClick={onSignOut}
+          onClick={() => {
+            onCloseSidebar();
+            onSignOut();
+          }}
         >
           Sign out
           <span aria-hidden="true">↪</span>
@@ -259,6 +304,15 @@ export function PlanSidebar({
           </div>
         </div>
       )}
-    </aside>
+      </aside>
+      {sidebarOpen && (
+        <button
+          className="plan-sidebar__backdrop"
+          type="button"
+          aria-label="Close navigation"
+          onClick={onCloseSidebar}
+        />
+      )}
+    </>
   );
 }

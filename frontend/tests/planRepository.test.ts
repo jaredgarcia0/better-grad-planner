@@ -86,7 +86,8 @@ function guestPlan(overrides: Partial<GraduationPlan> = {}): GraduationPlan {
     id: "plan-guest", name: "My graduation plan",
     programs: [{ program: major, role: "MAJOR" }], major, minor: null,
     startTerm: "fall-2026", endTerm: "spring-2030",
-    courses: [{ ...course, termId: "winter-2027" }],
+    planningSeasons: ["winter", "spring"],
+    courses: [{ ...course, termId: "winter-2027", status: "PLANNED" }],
     notes: "Ask my advisor about CS 101.\nKeep Fridays free.",
     requirementLayout: ["electives", "major", "general"],
     ...overrides,
@@ -98,6 +99,7 @@ function remotePlan(overrides: Partial<DegreePlan> = {}): DegreePlan {
     id: "plan-remote", userId: "student", name: "Remote plan",
     programId: major.id, program: major, programs: null,
     startTerm: null, endTerm: null, notes: null,
+    planningSeasons: ["winter", "spring"],
     requirementLayout: null, dashboardLayout: null, courses: [],
     status: "DRAFT", isDefault: false,
     createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z",
@@ -153,6 +155,30 @@ test("guest loading ignores invalid entries while retaining a valid major-only l
     ...legacy, programs: [{ program: major, role: "MAJOR" }],
     dashboardLayout: createDefaultDashboardLayout(),
   }]);
+});
+
+test("guest course statuses round-trip, and missing or unknown statuses load as planned", () => {
+  const storage = memoryStorage();
+  const statuses = ["PLANNED", "IN_PROGRESS", "COMPLETED", undefined, null, "DROPPED"];
+  storage.setItem(savedPlansKey("guest"), JSON.stringify([{
+    ...guestPlan(),
+    courses: statuses.map((status, index) => ({ ...course, id: `course-${index}`, termId: "fall-2026", status })),
+  }]));
+
+  const expected = ["PLANNED", "IN_PROGRESS", "COMPLETED", "PLANNED", "PLANNED", "PLANNED"];
+  const loaded = loadLocalPlans("guest");
+  assert.deepEqual(loaded[0].courses.map(({ status }) => status), expected);
+  saveLocalPlans("guest", loaded);
+  assert.deepEqual(loadLocalPlans("guest")[0].courses.map(({ status }) => status), expected);
+});
+
+test("authenticated loading restores each course's status within its own plan", async (t) => {
+  mockFetch(t, () => page([
+    remotePlan({ id: "first", courses: [{ course, termKey: "fall-2026", status: "COMPLETED" }] }),
+    remotePlan({ id: "second", courses: [{ course, termKey: "fall-2026", status: "IN_PROGRESS" }] }),
+  ]));
+  const plans = await loadRemotePlans();
+  assert.deepEqual(plans.map((plan) => plan.courses[0].status), ["COMPLETED", "IN_PROGRESS"]);
 });
 
 test("missing, corrupt, or non-array guest storage loads as an empty library", () => {
@@ -279,9 +305,10 @@ test("authenticated loading reads every page and hydrates shared program referen
       { program: minor, role: "MINOR" }, { program: major, role: "MAJOR" },
       { program: certificate, role: "CERTIFICATE" }, { program: otherMajor, role: "MAJOR" },
     ],
-    major, minor, startTerm: first.startTerm, endTerm: first.endTerm,
+    major, minor, startTerm: first.startTerm, endTerm: first.endTerm, planningSeasons: first.planningSeasons,
     notes: first.notes, requirementLayout: first.requirementLayout,
-    dashboardLayout: createDefaultDashboardLayout(), courses: [{ ...course, termId: "winter-2027" }],
+    dashboardLayout: createDefaultDashboardLayout(),
+    courses: [{ ...course, termId: "winter-2027", status: "PLANNED" }],
   });
   assert.deepEqual(plans[1].programs, plans[0].programs);
   assert.deepEqual(plans[1].dashboardLayout, customLayout);
@@ -319,6 +346,7 @@ test("legacy remote terms recover named semesters and keep null or unknown terms
   const [plan] = await loadRemotePlans();
   assert.deepEqual(plan.courses, entries.map(({ course }, index) => ({
     ...course, termId: ["spring-2028", "fall-2026", "winter-2027", "spring-2027", "", "", ""][index],
+    status: "PLANNED",
   })));
   assert.deepEqual(plan.programs, [{ program: major, role: "MAJOR" }]);
 });
@@ -350,7 +378,10 @@ test("remote save PUTs the complete workspace, including every program and unass
       { program: minor, role: "MINOR" }, { program: certificate, role: "CERTIFICATE" },
     ],
     minor, dashboardLayout: customLayout,
-    courses: [{ ...course, termId: "winter-2027" }, { ...course, id: "math-101", termId: "" }],
+    courses: [
+      { ...course, termId: "winter-2027", status: "COMPLETED" },
+      { ...course, id: "math-101", termId: "", status: "PLANNED" },
+    ],
   });
   const original = JSON.stringify(plan);
   const requests = mockFetch(t, () => json({ data: remotePlan() }));
@@ -367,11 +398,41 @@ test("remote save PUTs the complete workspace, including every program and unass
       { programId: major.id, role: "MAJOR" }, { programId: otherMajor.id, role: "MAJOR" },
       { programId: minor.id, role: "MINOR" }, { programId: certificate.id, role: "CERTIFICATE" },
     ],
-    startTerm: plan.startTerm, endTerm: plan.endTerm, notes: plan.notes,
+    startTerm: plan.startTerm, endTerm: plan.endTerm, planningSeasons: plan.planningSeasons, notes: plan.notes,
     requirementLayout: plan.requirementLayout, dashboardLayout: customLayout,
-    courses: [{ courseId: course.id, termKey: "winter-2027" }, { courseId: "math-101", termKey: "" }],
+    courses: [
+      { courseId: course.id, termKey: "winter-2027", status: "COMPLETED" },
+      { courseId: "math-101", termKey: "", status: "PLANNED" },
+    ],
   });
   assert.equal(JSON.stringify(plan), original, "serializing must not mutate the open plan");
+});
+
+test("remote save preserves requirement-slot state separately from real courses", async (t) => {
+  const requirement = {
+    id: "requirement-elective", programId: major.id, parentId: null, name: "Elective",
+    requirementType: "ELECTIVE", operator: "ANY" as const, sequence: 0,
+  };
+  const plan = guestPlan({
+    requirementSlots: [{
+      id: "slot-elective", requirementId: requirement.id, sequence: 1,
+      selectedCourseId: course.id, status: "SELECTED", source: "AUTO_FILL",
+      termKey: null, notes: "Advisor approved this option.", requirement,
+      selectedCourse: course, courseLinks: [{ courseId: course.id, course }],
+    }],
+  });
+  const original = JSON.stringify(plan.requirementSlots);
+  const requests = mockFetch(t, () => json({ data: remotePlan() }));
+
+  await saveRemotePlan(plan);
+
+  const body = JSON.parse(String(requests[0]!.options.body));
+  assert.deepEqual(body.requirementSlots, [{
+    requirementId: requirement.id, sequence: 1, selectedCourseId: course.id,
+    status: "SELECTED", source: "AUTO_FILL", termKey: "",
+    notes: "Advisor approved this option.",
+  }]);
+  assert.equal(JSON.stringify(plan.requirementSlots), original);
 });
 
 test("remote save supports a legacy guest plan and defaults absent notes and layout", async (t) => {

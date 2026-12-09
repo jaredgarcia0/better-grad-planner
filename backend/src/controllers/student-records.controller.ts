@@ -2,6 +2,8 @@ import { prisma } from "../lib/prisma.js";
 import { DegreePlanStatus, Prisma } from "../../generated/prisma/client.js";
 import type { PlanWorkspace } from "../schemas/plan-workspace.schemas.js";
 import { planInclude, savePlanWorkspace, workspaceResponse } from "../services/plan-workspace.service.js";
+import { applyCourseAutoFill, previewCourseAutoFill } from "../services/course-auto-fill-api.service.js";
+import { mutateRequirementSlot } from "../services/requirement-slot.service.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { HttpError } from "../utils/httpError.js";
 import { pagination, response } from "../utils/parse.js";
@@ -71,6 +73,26 @@ export const putPlanWorkspace = asyncHandler(async (req, res) => {
   res.json({ data: plan });
 });
 
+export const previewAutoFill = asyncHandler(async (req, res) => {
+  const proposal = await previewCourseAutoFill(req.params.id as string, req.user!.id);
+  res.json({ data: proposal });
+});
+
+export const applyAutoFill = asyncHandler(async (req, res) => {
+  const result = await applyCourseAutoFill(req.params.id as string, req.user!.id, req.body.expectedVersion as string | undefined);
+  res.json({ data: result.plan, proposal: result.proposal });
+});
+
+export const patchRequirementSlot = asyncHandler(async (req, res) => {
+  const result = await mutateRequirementSlot(
+    req.params.planId as string,
+    req.user!.id,
+    req.params.slotId as string,
+    req.body,
+  );
+  res.json({ data: result });
+});
+
 export const updateDegreePlan = asyncHandler(async (req, res) => {
   const userId = req.user!.id;
   const plan = await ownedPlan(req.params.id as string, userId);
@@ -112,6 +134,7 @@ export const listPlannedCourses = asyncHandler(async (req, res) => {
         courseId: true,
         termId: true,
         termKey: true,
+        status: true,
         sequence: true,
         notes: true,
       },

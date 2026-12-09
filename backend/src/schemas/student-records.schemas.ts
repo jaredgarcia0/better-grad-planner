@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { dashboardLayoutSchema, requirementLayoutSchema, termKeySchema } from "./plan-workspace.schemas.js";
+import { dashboardLayoutSchema, plannedCourseStatusSchema, requirementLayoutSchema, termKeySchema } from "./plan-workspace.schemas.js";
 import {
   booleanSchema,
   integerSchema,
@@ -45,7 +45,22 @@ const updateSchema = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
   );
 
 export const idParamsSchema = z.object({ id: uuidSchema });
+export const autoFillParamsSchema = z.object({ id: uuidSchema });
+export const autoFillRequestSchema = z.strictObject({
+  // A preview version prevents a confirmation from applying against a plan
+  // whose program selections were changed in another tab.
+  expectedVersion: z.string().datetime().optional(),
+});
 export const planIdParamsSchema = z.object({ planId: uuidSchema });
+export const requirementSlotParamsSchema = z.object({ planId: uuidSchema, slotId: uuidSchema });
+export const requirementSlotMutationSchema = z.union([
+  z.strictObject({ selectedCourseId: uuidSchema }),
+  z.strictObject({
+    selectedCourseIds: z.array(uuidSchema).min(1).max(100),
+    selectedRequirementId: uuidSchema.optional(),
+  }),
+  z.strictObject({ selectedCourseId: z.null(), status: z.enum(["OPEN", "DISMISSED"]) }),
+]);
 export const planCourseParamsSchema = z.object({
   planId: uuidSchema,
   courseEntryId: uuidSchema,
@@ -77,6 +92,7 @@ const plannedCourseFields = {
   courseId: uuidSchema,
   termId: uuidSchema.nullable().optional(),
   termKey: termKeySchema.nullable().optional(),
+  status: plannedCourseStatusSchema.optional(),
   sequence: integerSchema.min(0),
   notes: optionalStringSchema,
 };

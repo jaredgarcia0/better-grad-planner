@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { Course } from "../api/client";
+import { courseStatuses, type CourseStatus } from "../courseStatus";
 import {
   plannerYears,
   listPlanTerms,
   getAcademicYearId,
 } from "../plannerTerms";
 
-export type PlannedCourse = Course & { termId: string };
+export type PlannedCourse = Course & { termId: string; status: CourseStatus };
 type PlanBoardProps = {
   courses: PlannedCourse[];
   onRemove: (courseId: string) => void;
   onMove: (courseId: string, termId: string) => void;
+  onStatusChange: (courseId: string, status: CourseStatus) => void;
   onPlace: (course: Course, termId: string) => void;
   startTerm: string;
   endTerm: string;
+  planningSeasons: ("winter" | "spring" | "fall")[];
   prerequisiteIssues: Record<string, string[]>;
   onShowPrerequisiteIssue: (course: PlannedCourse) => void;
   onShowCourseDetails: (course: PlannedCourse) => void;
@@ -36,9 +39,11 @@ export function PlanBoard({
   courses,
   onRemove,
   onMove,
+  onStatusChange,
   onPlace,
   startTerm,
   endTerm,
+  planningSeasons,
   prerequisiteIssues,
   onShowPrerequisiteIssue,
   onShowCourseDetails,
@@ -121,7 +126,9 @@ export function PlanBoard({
     : allTerms.length - 1;
   const endIndex = endMatch < startIndex ? startIndex : endMatch;
   const availableTermIds = new Set(
-    allTerms.slice(startIndex, endIndex + 1).map((term) => term.id),
+    allTerms.slice(startIndex, endIndex + 1)
+      .filter((term) => planningSeasons.includes(term.id.split("-")[0] as "winter" | "spring" | "fall"))
+      .map((term) => term.id),
   );
   const availableYears = plannerYears
     .map((year) => ({
@@ -222,6 +229,8 @@ export function PlanBoard({
                               tabIndex={0}
                               onClick={() => onShowCourseDetails(course)}
                               onKeyDown={(event) => {
+                                // Leave keys pressed in the card's own controls to them.
+                                if (event.target !== event.currentTarget) return;
                                 if (
                                   (event.key === "Enter" || event.key === " ")
                                 ) {
@@ -258,21 +267,6 @@ export function PlanBoard({
                                   !
                                 </button>
                               ) : null}
-                              <select
-                                className="planned-course-term"
-                                aria-label={`Move ${course.code} to another semester`}
-                                value={course.termId}
-                                onClick={(event) => event.stopPropagation()}
-                                onChange={(event) =>
-                                  onMove(course.id, event.target.value)
-                                }
-                              >
-                                {selectableTerms.map((option) => (
-                                  <option value={option.id} key={option.id}>
-                                    {option.label}
-                                  </option>
-                                ))}
-                              </select>
                               <button
                                 type="button"
                                 onClick={(event) => {
@@ -283,6 +277,43 @@ export function PlanBoard({
                               >
                                 ×
                               </button>
+                              <div
+                                className="planned-course-controls"
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                <select
+                                  className="planned-course-term"
+                                  aria-label={`Move ${course.code} to another semester`}
+                                  value={course.termId}
+                                  onChange={(event) =>
+                                    onMove(course.id, event.target.value)
+                                  }
+                                >
+                                  {selectableTerms.map((option) => (
+                                    <option value={option.id} key={option.id}>
+                                      {option.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  className="planned-course-term planned-course-status"
+                                  data-status={course.status}
+                                  aria-label={`Status of ${course.code}`}
+                                  value={course.status}
+                                  onChange={(event) =>
+                                    onStatusChange(
+                                      course.id,
+                                      event.target.value as CourseStatus,
+                                    )
+                                  }
+                                >
+                                  {courseStatuses.map((option) => (
+                                    <option value={option.id} key={option.id}>
+                                      {option.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
                             </div>
                           );
                         })}
