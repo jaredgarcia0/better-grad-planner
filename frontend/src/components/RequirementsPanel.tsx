@@ -9,6 +9,11 @@ import {
   RequirementNode,
 } from "../api/client";
 import { getCourseStatusLabel, type CourseStatus } from "../courseStatus";
+import {
+  courseStatusProgress,
+  overallCourseStatusProgress,
+  type CourseStatusProgress,
+} from "../requirementSelection";
 import { CourseDetailsModal } from "./CourseDetailsModal";
 import type { PlannedCourse } from "./PlanBoard";
 import { PlanProgram } from "./PlanLibrary";
@@ -68,6 +73,42 @@ function startCourseDrag(event: DragEvent<HTMLElement>, course: Course) {
   event.dataTransfer.setData("application/bgp-course", JSON.stringify(course));
 }
 
+function RequirementProgressBar({
+  progress,
+  size = "default",
+}: {
+  progress: CourseStatusProgress;
+  size?: "default" | "compact";
+}) {
+  const { target, completed, planned, remaining } = progress;
+  const denominator = Math.max(target, 1);
+  const label = `${completed} completed, ${planned} planned, ${remaining} still to plan, of ${target} required`;
+  return (
+    <div
+      className={`requirement-progress-bar requirement-progress-bar--${size}`}
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={target}
+      aria-valuenow={completed + planned}
+      aria-label={label}
+      title={label}
+    >
+      {completed > 0 && (
+        <span
+          className="requirement-progress-bar__segment requirement-progress-bar__segment--completed"
+          style={{ width: `${(completed / denominator) * 100}%` }}
+        />
+      )}
+      {planned > 0 && (
+        <span
+          className="requirement-progress-bar__segment requirement-progress-bar__segment--planned"
+          style={{ width: `${(planned / denominator) * 100}%` }}
+        />
+      )}
+    </div>
+  );
+}
+
 function RequirementGroupView({
   group,
   statusByCourseId,
@@ -91,6 +132,10 @@ function RequirementGroupView({
   const contentId = useId();
   const courseCount = groupCourseCount(group);
   const constraints = groupConstraints(group);
+  const progress = useMemo(
+    () => courseStatusProgress(group, statusByCourseId),
+    [group, statusByCourseId],
+  );
 
   return (
     <section className={`requirement-group requirement-group--level-${level}`}>
@@ -112,8 +157,16 @@ function RequirementGroupView({
           </span>
         </span>
         <span className="requirement-group-toggle__summary">
-          {constraints ||
-            `${courseCount} course${courseCount === 1 ? "" : "s"}`}
+          {progress.target > 0 ? (
+            <>
+              <RequirementProgressBar progress={progress} size="compact" />
+              <em>
+                {progress.completed + progress.planned} of {progress.target} planned
+              </em>
+            </>
+          ) : (
+            constraints || `${courseCount} course${courseCount === 1 ? "" : "s"}`
+          )}
         </span>
       </button>
       {isExpanded && (
@@ -305,6 +358,10 @@ export function RequirementsPanel({
     () => new Map(plannedCourses.map(({ id, status }) => [id, status])),
     [plannedCourses],
   );
+  const overallProgress = useMemo(
+    () => overallCourseStatusProgress(selectedGroups, statusByCourseId),
+    [selectedGroups, statusByCourseId],
+  );
 
   function toggleGroup(id: string) {
     setExpandedGroupIds((current) => {
@@ -385,6 +442,29 @@ export function RequirementsPanel({
           id={`program-panel-${activeTab.id}`}
           aria-labelledby={`program-tab-${activeTab.id}`}
         >
+          {overallProgress.target > 0 && (
+            <div className="requirement-overview">
+              <div className="requirement-overview__header">
+                <strong>{activeTab.label} progress</strong>
+                <span>
+                  {overallProgress.completed + overallProgress.planned} of{" "}
+                  {overallProgress.target} courses
+                </span>
+              </div>
+              <RequirementProgressBar progress={overallProgress} />
+              <ul className="requirement-overview__legend">
+                <li className="requirement-overview__legend-item--completed">
+                  Completed ({overallProgress.completed})
+                </li>
+                <li className="requirement-overview__legend-item--planned">
+                  Planned ({overallProgress.planned})
+                </li>
+                <li className="requirement-overview__legend-item--remaining">
+                  Still to plan ({overallProgress.remaining})
+                </li>
+              </ul>
+            </div>
+          )}
           {selectedGroups.length ? (
             selectedGroups.map((group) => (
               <RequirementGroupView

@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { requiredCandidatesFor, requirementProgress } from "../src/requirementSelection.ts";
+import {
+  courseStatusProgress,
+  overallCourseStatusProgress,
+  requiredCandidatesFor,
+  requirementProgress,
+} from "../src/requirementSelection.ts";
 import type { PlanRequirementSlot, RequirementNode } from "../src/api/client.ts";
+import type { CourseStatus } from "../src/courseStatus.ts";
 
 const course = (id: string, credits = 3) => ({
   id: `link-${id}`, requirementId: "root", courseId: id, sequence: 0,
@@ -49,4 +55,44 @@ test("an ALL branch includes nested ALL courses but not nested ANY choices", () 
     node({ id: "any-child", operator: "ANY", courses: [course("c")] }),
   ] });
   assert.deepEqual(requiredCandidatesFor(group).map((candidate) => candidate.course.id), ["a", "b"]);
+});
+
+const statusMap = (entries: Record<string, CourseStatus>) => new Map(Object.entries(entries));
+
+test("courseStatusProgress splits an ALL group's courses into completed, planned, and remaining", () => {
+  const group = node({
+    operator: "ALL",
+    courses: [course("a"), course("b"), course("c")],
+  });
+  const progress = courseStatusProgress(group, statusMap({ a: "COMPLETED", b: "PLANNED" }));
+  assert.deepEqual(progress, { target: 3, completed: 1, planned: 1, remaining: 1 });
+});
+
+test("courseStatusProgress caps an ANY group's target at minCourses regardless of listed options", () => {
+  const group = node({
+    operator: "ANY",
+    minCourses: 2,
+    courses: [course("a"), course("b"), course("c")],
+  });
+  const progress = courseStatusProgress(
+    group,
+    statusMap({ a: "COMPLETED", b: "COMPLETED", c: "COMPLETED" }),
+  );
+  assert.deepEqual(progress, { target: 2, completed: 2, planned: 0, remaining: 0 });
+});
+
+test("courseStatusProgress treats in-progress courses as planned, not completed", () => {
+  const group = node({ operator: "ALL", courses: [course("a"), course("b")] });
+  const progress = courseStatusProgress(group, statusMap({ a: "IN_PROGRESS" }));
+  assert.deepEqual(progress, { target: 2, completed: 0, planned: 1, remaining: 1 });
+});
+
+test("overallCourseStatusProgress sums progress across top-level sections", () => {
+  const major = node({ id: "major", operator: "ALL", courses: [course("a"), course("b")] });
+  const electives = node({ id: "electives", operator: "ANY", minCourses: 1, courses: [course("c"), course("d")] });
+  const progress = overallCourseStatusProgress(
+    [major, electives],
+    statusMap({ a: "COMPLETED", c: "PLANNED" }),
+  );
+  assert.deepEqual(progress, { target: 3, completed: 1, planned: 1, remaining: 1 });
 });

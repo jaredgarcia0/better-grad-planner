@@ -1898,8 +1898,16 @@ footer {
   font-size: 10px;
 }
 .requirement-group-toggle__summary {
+  display: grid;
+  gap: 3px;
   max-width: 115px;
   text-align: right;
+  justify-items: end;
+}
+.requirement-group-toggle__summary em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--fg-829ab1);
 }
 .requirement-group-content {
   padding: 0 10px 8px 36px;
@@ -2112,6 +2120,81 @@ footer {
   background: var(--bg-167d9a);
 }
 .status-dot.open {
+  background: var(--bg-cbd8df);
+}
+.requirement-progress-bar {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bg-cbd8df);
+  overflow: hidden;
+}
+.requirement-progress-bar--compact {
+  width: 70px;
+  height: 5px;
+}
+.requirement-progress-bar__segment {
+  display: block;
+  height: 100%;
+}
+.requirement-progress-bar__segment--completed {
+  background: var(--bg-167d9a);
+}
+.requirement-progress-bar__segment--planned {
+  background: var(--bg-3eaa78);
+}
+.requirement-overview {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--bd-e5edf1);
+  background: var(--bg-fbfcfd);
+}
+.requirement-overview__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.requirement-overview__header strong {
+  font-size: 12px;
+  color: var(--fg-102a43);
+}
+.requirement-overview__header span {
+  font-size: 11px;
+  color: var(--fg-627d98);
+  white-space: nowrap;
+}
+.requirement-overview__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 10px;
+  color: var(--fg-627d98);
+}
+.requirement-overview__legend li {
+  position: relative;
+  padding-left: 13px;
+}
+.requirement-overview__legend li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.requirement-overview__legend-item--completed::before {
+  background: var(--bg-167d9a);
+}
+.requirement-overview__legend-item--planned::before {
+  background: var(--bg-3eaa78);
+}
+.requirement-overview__legend-item--remaining::before {
   background: var(--bg-cbd8df);
 }
 .elective-group {

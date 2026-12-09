@@ -591,6 +591,7 @@
     max-width: none;
     padding-left: 26px;
     text-align: left;
+    justify-items: start;
   }
   .dashboard .dashboard-widget .requirement-group-content {
     padding-left: 12px;
