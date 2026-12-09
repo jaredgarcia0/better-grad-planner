@@ -61,10 +61,11 @@ installed `tsx`; they require no running database or browser.
 
 ## Software Features
 
-- [ ] Full Database of BYUI Programs and Courses
-- [ ] Accounts per-student
-- [ ] Class schedule planner
-- [ ] Multiple degree plans per account
+- [x] Full Database of BYUI Programs and Courses
+- [x] Accounts per-student
+- [x] Class schedule planner
+- [x] Multiple degree plans per account
+- [x] Auto-fill courses
 
 ## Team Communication
 
@@ -82,3 +83,18 @@ Discord
 | Submit Team Assignments          | Kyle           |
 
 ## Reflections
+
+## Reflections
+
+### What the team Learned?
+* Gained experience with new frameworks – React, Node, Prisma, PostgreSQL, etc. 
+* Team coding project management – Github, PRs, etc. 
+* How to coordinate tasks and delegate work among team members. 
+
+### What can be Improved?
+* UI tweaks – more streamlined
+* Integration with other services – email, notifications, coordinate with campus services. 
+
+### Future Plans for this Project?
+* Update logo/branding
+* Improve user-friendliness
