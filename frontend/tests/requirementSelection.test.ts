@@ -33,6 +33,16 @@ test("minimum credits must be met independently of course count", () => {
   assert.equal(progress.complete, false);
 });
 
+test("open and dismissed slots do not count as completed choice coverage", () => {
+  const group = node({ minCourses: 1, courses: [course("a")] });
+  const progress = requirementProgress(group, [
+    slot("open", ["a"], "OPEN"),
+    slot("dismissed", ["a"], "DISMISSED"),
+  ]);
+  assert.equal(progress.selectedCourses, 0);
+  assert.equal(progress.complete, false);
+});
+
 test("an ALL branch includes nested ALL courses but not nested ANY choices", () => {
   const group = node({ operator: "ALL", courses: [course("a")], children: [
     node({ id: "all-child", operator: "ALL", courses: [course("b")] }),

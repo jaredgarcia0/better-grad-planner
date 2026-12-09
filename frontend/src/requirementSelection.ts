@@ -41,7 +41,9 @@ export function effectiveCredits(candidate: SlotCandidate): number {
 export function requirementProgress(group: RequirementNode, slots: readonly PlanRequirementSlot[]) {
   const relevant = slots.filter((slot) => slot.requirementId === group.id);
   const selectedCourseIds = new Set(
-    relevant.flatMap((slot) => slot.courseLinks.map((link) => link.courseId.toLowerCase())),
+    relevant
+      .filter((slot) => slot.status === "SELECTED")
+      .flatMap((slot) => slot.courseLinks.map((link) => link.courseId.toLowerCase())),
   );
   const candidates = descendantCandidates(group);
   const creditsById = new Map(candidates.map((candidate) => [candidate.course.id.toLowerCase(), effectiveCredits(candidate)]));

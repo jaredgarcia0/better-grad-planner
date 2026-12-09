@@ -48,6 +48,20 @@ describe("scheduleCourseAutoFill", () => {
     expect(result.termCredits).toContainEqual({ termKey: "fall-2026", credits: 6 });
   });
 
+  it("uses a satisfied alternative prerequisite without adding another alternative", () => {
+    const alternative = "33333333-3333-4333-8333-333333333335";
+    const result = scheduleCourseAutoFill({
+      proposal: proposal([ids.b]), terms, existingCourses: [], completedCourseIds: [alternative],
+      prerequisiteEdges: [
+        { courseId: ids.b, prerequisiteCourse: course(ids.a, "CS 101"), type: "PREREQUISITE", groupNumber: 0, isAlternative: true },
+        { courseId: ids.b, prerequisiteCourse: course(alternative, "MATH 108"), type: "PREREQUISITE", groupNumber: 0, isAlternative: true },
+      ],
+    });
+
+    expect(result.requiredCourses.map((item) => item.course.id)).toEqual([ids.b]);
+    expect(result.requiredCourses[0]!.termKey).toBe("fall-2026");
+  });
+
   it("keeps existing assignments and never exceeds the 18-credit limit", () => {
     const result = scheduleCourseAutoFill({
       proposal: proposal([ids.a]), terms,

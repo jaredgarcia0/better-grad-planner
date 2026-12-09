@@ -408,6 +408,33 @@ test("remote save PUTs the complete workspace, including every program and unass
   assert.equal(JSON.stringify(plan), original, "serializing must not mutate the open plan");
 });
 
+test("remote save preserves requirement-slot state separately from real courses", async (t) => {
+  const requirement = {
+    id: "requirement-elective", programId: major.id, parentId: null, name: "Elective",
+    requirementType: "ELECTIVE", operator: "ANY" as const, sequence: 0,
+  };
+  const plan = guestPlan({
+    requirementSlots: [{
+      id: "slot-elective", requirementId: requirement.id, sequence: 1,
+      selectedCourseId: course.id, status: "SELECTED", source: "AUTO_FILL",
+      termKey: null, notes: "Advisor approved this option.", requirement,
+      selectedCourse: course, courseLinks: [{ courseId: course.id, course }],
+    }],
+  });
+  const original = JSON.stringify(plan.requirementSlots);
+  const requests = mockFetch(t, () => json({ data: remotePlan() }));
+
+  await saveRemotePlan(plan);
+
+  const body = JSON.parse(String(requests[0]!.options.body));
+  assert.deepEqual(body.requirementSlots, [{
+    requirementId: requirement.id, sequence: 1, selectedCourseId: course.id,
+    status: "SELECTED", source: "AUTO_FILL", termKey: "",
+    notes: "Advisor approved this option.",
+  }]);
+  assert.equal(JSON.stringify(plan.requirementSlots), original);
+});
+
 test("remote save supports a legacy guest plan and defaults absent notes and layout", async (t) => {
   const { programs: _programs, ...legacy } = guestPlan({ minor, notes: undefined });
   const requests = mockFetch(t, () => new Response(null, { status: 204 }));

@@ -77,6 +77,22 @@ describe("requirement-slot mutation route", () => {
     expect(response.body.data.slot).toMatchObject({ id: slotId, status: "SELECTED", selectedCourseId: testIds.course });
   });
 
+  it.each(["OPEN", "DISMISSED"] as const)("clears selection coverage when a slot becomes %s", async (status) => {
+    const response = await request(app)
+      .patch(`/api/plans/${planId}/requirement-slots/${slotId}`)
+      .set("Cookie", cookie)
+      .send({ selectedCourseId: null, status });
+
+    expect(response.status).toBe(200);
+    expect(prismaMocks.planRequirementSlotCourse.deleteMany).toHaveBeenCalledWith({ where: { slotId } });
+    expect(prismaMocks.planRequirementSlot.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: slotId },
+      data: { selectedCourseId: null, status },
+    }));
+    expect(prismaMocks.plannedCourse.create).not.toHaveBeenCalled();
+    expect(prismaMocks.plannedCourse.updateMany).not.toHaveBeenCalled();
+  });
+
   it("schedules the complete selected set only after the final open slot resolves", async () => {
     prismaMocks.planRequirementSlot.count.mockResolvedValue(0);
     prismaMocks.planRequirementSlot.findMany

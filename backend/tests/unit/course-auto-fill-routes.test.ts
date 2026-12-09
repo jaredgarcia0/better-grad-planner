@@ -141,6 +141,45 @@ describe("course auto-fill routes", () => {
     expect(response.body).toMatchObject({ data: { id: planId, courses: [{ courseId: testIds.course, termKey: "fall-2026" }] } });
   });
 
+  it("rejects a confirmation whose preview token is stale before writing", async () => {
+    prismaMocks.degreePlan.findFirst.mockResolvedValue(plan({
+      updatedAt: new Date("2026-12-08T01:00:00.000Z"),
+    }));
+
+    const response = await request(app)
+      .post(`/api/plans/${planId}/auto-fill`)
+      .set("Cookie", cookie)
+      .send({ expectedVersion: "2026-12-08T00:00:00.000Z" });
+
+    expect(response.status).toBe(409);
+    expect(prismaMocks.plannedCourse.createMany).not.toHaveBeenCalled();
+    expect(prismaMocks.planRequirementSlot.createMany).not.toHaveBeenCalled();
+    expect(prismaMocks.planCourseDependency.createMany).not.toHaveBeenCalled();
+  });
+
+  it("preserves manually placed courses and their notes while applying generated work", async () => {
+    const manualCourseId = "33333333-3333-4333-8333-333333333335";
+    prismaMocks.degreePlan.findFirst.mockResolvedValue(plan({
+      courses: [{
+        courseId: manualCourseId,
+        sequence: 4,
+        termKey: "winter-2027",
+        notes: "Keep this section.",
+        course: courseFixture({ id: manualCourseId, code: "MATH 108" }),
+      }],
+    }));
+
+    const response = await request(app).post(`/api/plans/${planId}/auto-fill`).set("Cookie", cookie).send({});
+
+    expect(response.status).toBe(200);
+    expect(prismaMocks.plannedCourse.createMany).toHaveBeenCalledWith({
+      data: [{ planId, courseId: testIds.course, sequence: 5, termKey: "fall-2026" }],
+      skipDuplicates: true,
+    });
+    expect(prismaMocks.plannedCourse.updateMany).not.toHaveBeenCalled();
+    expect(prismaMocks.plannedCourse.deleteMany).not.toHaveBeenCalled();
+  });
+
   it("returns 404 for another user's plan before catalog reads or writes", async () => {
     prismaMocks.degreePlan.findFirst.mockResolvedValue(null);
 
