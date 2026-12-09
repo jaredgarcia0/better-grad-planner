@@ -93,8 +93,11 @@ Discord
 
 ### What can be Improved?
 * UI tweaks – more streamlined
-* Integration with other services – email, notifications, coordinate with campus services. 
+* Integration with other services – email, notifications, coordinate with campus services.
+* Visual indicators – charts/diagrams/visuals
 
 ### Future Plans for this Project?
 * Update logo/branding
 * Improve user-friendliness
+* Progress towards degree indicators
+* UX testing
